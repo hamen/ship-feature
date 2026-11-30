@@ -24,8 +24,8 @@
 # Every seat a MODEL_/EFFORT_ suffix may name. The relay's own panel, plus the seats that only
 # ship-feature's plan-review drives from this same file:
 #   glm     the opencode runner pinned read-only (plan-review seat since ship-feature PR #28)
-#   gemini  the `gemini` CLI behind plan-review's `antigravity` seat (MODEL_gemini, not
-#           MODEL_antigravity, which is the relay's `agy` seat)
+#   gemini  the `gemini` CLI behind plan-review's `gemini` seat (MODEL_gemini, not
+#           MODEL_antigravity, which pins the `agy` seat in both tools)
 # Missing from this list, both printed "no reviewer seat named …" on every run on a machine that
 # pinned them — a warning that is always wrong teaches everyone to ignore the warning.
 #   kimi3, grok45high  OLD plan-review seat names (renamed to glm and grok in ship-feature PR #28

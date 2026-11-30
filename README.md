@@ -242,7 +242,14 @@ there.
   installed, never the older Node a reviewed repo pins. Its
   tools can read files outside the checkout too, and what they read goes to the model provider: see
   `WORKFLOW.md` §2),
-  and `antigravity` (aliases `agy`, `gemini`) via the `gemini` CLI, run **fail-closed**: an isolated
+  `antigravity` (alias `agy`), which runs the `agy` binary as `relay` does, in the checkout, with
+  `--dangerously-skip-permissions` and the `MODEL_antigravity` pin. **agy has no read-only mode, so this
+  one seat can write**: its dispatch line says so, and a seat that changes the checkout (HEAD, `git
+  status`, the content of a changed or untracked file, the repo config or hooks) fails; a checkout
+  whose git state cannot be read does not run it. Ignored files, other refs and writes outside the
+  checkout are not checked. The prompt and plan go in one argv element,
+  refused before start when over the relay's argv limit,
+  and `gemini` via the `gemini` CLI, run **fail-closed**: an isolated
   `GEMINI_CLI_HOME` and working dir with a locked `.gemini/settings.json` that allowlists only the
   read-only tools via `tools.core`, names today's write tools in `tools.exclude` as defence-in-depth,
   disables hooks, and declares no MCP — so neither the user's real `~/.gemini` nor a reviewed checkout's
@@ -253,8 +260,8 @@ there.
   as easily as a minor one — and the version is probed inside the same isolation the review runs in. Model pinned to
   `gemini-3.1-pro-preview` (the CLI's own default is a retired model that 404s); override with
   `SHIP_FEATURE_GEMINI_MODEL` or `MODEL_gemini` in the shared panel file. Tradeoff: the isolated run
-  sees only the plan text, not the checkout's files. The `antigravity` name maps to the `gemini` CLI
-  here but to `agy` in `relay` — only `gemini` has a read-only mode.
+  sees only the plan text, not the checkout's files. (Until 2026-11-29 `antigravity` and `agy` were
+  aliases of this seat in plan-review.)
   `--safe-mode` on claude also stops any hooks/plugins/MCP in the checkout from loading.
   `claude` and `codex` are pinned from the same file: `MODEL_claude` / `EFFORT_claude` become
   `--model` / `--effort`, and `MODEL_codex` / `EFFORT_codex` become `-m` /

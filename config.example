@@ -31,10 +31,12 @@ SHIP_FEATURE_EXCLUDE_MARKER=.claude/
 # SHIP_FEATURE_REVIEWERS=claude,codex,cursor
 
 # Optional: a DIFFERENT (usually smaller) default panel for `ship-feature plan-review` — the cheap
-# read-only plan gate often wants fewer reviewers than the full PR cross-review. Falls back to
+# plan gate (read-only, except the antigravity seat below) often wants fewer reviewers than the full PR cross-review. Falls back to
 # SHIP_FEATURE_REVIEWERS when unset. Override per-run with `--reviewers`.
-# `antigravity` (aliases: agy, gemini) is a supported read-only plan reviewer too — it runs the `gemini`
-# CLI. (In `relay`, `antigravity` still runs `agy`; only `gemini` has a read-only mode for the plan gate.)
+# `antigravity` (alias: agy) runs the `agy` binary, as in `relay`, pinned by MODEL_antigravity. agy has
+# no read-only mode, so this one seat CAN WRITE; a seat that changes the checkout (HEAD, git status,
+# file contents, config, hooks) fails, and it runs only in a git checkout.
+# `gemini` is a separate, read-only seat: the isolated `gemini` CLI, which sees the plan text only.
 # SHIP_FEATURE_PLAN_REVIEWERS=claude,codex,antigravity
 # Same rule as the quorum above: set the plan panel HERE or as PLAN_REVIEWERS in
 # ~/.config/pr-review-relay/config, not both — this file wins, silently, and an EXPORTED value in
@@ -42,12 +44,12 @@ SHIP_FEATURE_EXCLUDE_MARKER=.claude/
 # so the config is the panel. Then read the startup lines: bare `opencode` is a relay-only name in
 # plan-review, skipped with a warning while the round still exits 0.
 
-# Model for the antigravity/gemini plan reviewer (the `gemini` CLI). Default gemini-3.1-pro-preview,
+# Model for the gemini plan reviewer (the `gemini` CLI). Default gemini-3.1-pro-preview,
 # because the CLI's own built-in default is a retired model that 404s. Env wins over this file, and
 # MODEL_gemini in pr-review-relay's config is the last fallback (see the model pins below).
 # SHIP_FEATURE_GEMINI_MODEL=gemini-3.1-pro-preview
 
-# The gemini-cli releases whose TOOL REGISTRY the antigravity seat has been audited against, as
+# The gemini-cli releases whose TOOL REGISTRY the gemini seat has been audited against, as
 # EXACT versions, space- or comma-separated. Default 0.26.0.
 #
 # This is a security tripwire, not a compatibility hint. The seat locks gemini down with a
@@ -110,9 +112,9 @@ SHIP_FEATURE_DENYLIST=/path/to/your/denylist.txt
 # MODEL_opencode is NOT read here: that seat is pr-review-relay's own, and the relay reads it
 # from its own file.
 #
-# MODEL_gemini, NOT MODEL_antigravity, is the key for the gemini plan-review seat. The relay already
-# maps MODEL_antigravity onto its own `antigravity` seat, which runs the `agy` binary — a different
-# CLI that accepts different model ids. One key for both would mean one of the two silently getting
+# MODEL_gemini, NOT MODEL_antigravity, is the key for the gemini plan-review seat. MODEL_antigravity
+# pins the `antigravity` seat in BOTH tools, which runs the `agy` binary — a different CLI that
+# accepts different model ids. One key for both would mean one of the two silently getting
 # a model name its own CLI rejects.
 # Its value lands in SHIP_FEATURE_GEMINI_MODEL above, which is why that pin keeps the
 # SHIP_FEATURE_ prefix while the three below do not: no other tool reads it.

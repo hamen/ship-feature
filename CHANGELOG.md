@@ -8,6 +8,20 @@ All notable changes to **ship-feature** are documented here. This project follow
 
 ### Added
 
+- **Plan review can run agy (Antigravity, for example Gemini 4 Neon).** `--reviewers antigravity`
+  (alias `agy`) now runs `agy --dangerously-skip-permissions --print-timeout <seat timeout>s
+  [--model <MODEL_antigravity>] -p <instructions + plan>`, the same call as the relay's code-review
+  seat, on agy's own login. agy has no read-only mode, so this seat CAN write: ship-feature records
+  HEAD, the branch, `git status`, a content hash of each changed or untracked file, and the repo's
+  config and hooks before and after the run, and discards the review, with the changes listed, if any
+  of it changed (the changes are reported, not reverted). A checkout whose git state cannot be read
+  does not run the seat. Ignored files, other refs, the stash and writes outside the checkout are not
+  checked. A prompt plus plan over the relay's argv limit (`relay/lib-argv.sh`), or an unusable
+  `PR_RELAY_ARGV_MAX_BYTES`, fails the seat before agy starts. A `MODEL_antigravity` or
+  `AGY_REVIEW_MODEL` that starts with `-` is refused; `AGY_REVIEW_MODEL` in ship-feature's own config
+  is ignored with a warning, like the other relay pins. **Changed:** `gemini` is now its own seat (the isolated `gemini` CLI, plan text only);
+  until now `antigravity` and `agy` were aliases of it in plan review.
+
 - **The glm plan-review seat can run your own reviewer (OpenCode v2).** `GLM_REVIEW_CONFIG_DIR`
   points it at a folder of agents, instructions and MCP servers, copied fresh each run;
   `GLM_REVIEW_AGENT` picks the agent; `GLM_REVIEW_PROMPT_EXTRA` appends a file to the prompt, with
