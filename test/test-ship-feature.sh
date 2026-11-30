@@ -864,6 +864,17 @@ echo "Looks good."
 exit 0
 GEMINISTUB
 chmod +x "$PBIN/gemini"
+# antigravity reviewer (the `agy` binary). Logs its argv one element per line, reads no stdin, and
+# with STUB_AGY_WRITE set creates that file in its CWD, as an agy with write access could.
+cat >"$PBIN/agy" <<'AGYSTUB'
+#!/usr/bin/env bash
+[ -z "${AGY_ARGV_LOG:-}" ] || printf '%s\n' "$@" >"$AGY_ARGV_LOG"
+[ -z "${STUB_AGY_WRITE:-}" ] || : >"$STUB_AGY_WRITE"
+echo "REVIEW-agy argc=$#"
+echo "Looks good."
+exit "${STUB_AGY_RC:-0}"
+AGYSTUB
+chmod +x "$PBIN/agy"
 
 # clean run with an explicit panel → exit 0, both reviews on stdout
 out=$(printf 'Step 1: X\nStep 2: Y\n' | PATH="$PBIN:$PATH" bash "$CLI" plan-review --reviewers codex,glm 2>/dev/null)
@@ -1890,11 +1901,11 @@ printf '%s' "$pn0" | grep 'REVIEW-claude' | grep -q -- "argv=\[-p --permission-m
 # variable there would print "(model=)" on exactly one seat. grok is the one whose default effort
 # changed. The line is printed by the parent before the seat starts, so the seat's own outcome
 # (the gemini stub's auth path) does not matter here.
-pnd=$(printf 'plan\n' | PATH="$PBIN:$PATH" SHIP_FEATURE_FORCE_SANDBOX_PROBE=ok bash "$CLI" plan-review --reviewers grok,cursor,glm,antigravity 2>&1)
+pnd=$(printf 'plan\n' | PATH="$PBIN:$PATH" SHIP_FEATURE_FORCE_SANDBOX_PROBE=ok bash "$CLI" plan-review --reviewers grok,cursor,glm,gemini 2>&1)
 printf '%s' "$pnd" | grep -q '→ grok reviewing… (model=grok-4.6, effort=medium)' &&
   printf '%s' "$pnd" | grep -q '→ cursor reviewing… (model=composer-2.5)' &&
   printf '%s' "$pnd" | grep -q '→ glm reviewing… (model=opencode-go/glm-5.3)' &&
-  printf '%s' "$pnd" | grep -q '→ antigravity reviewing… (model=gemini-3.1-pro-preview)' &&
+  printf '%s' "$pnd" | grep -q '→ gemini reviewing… (model=gemini-3.1-pro-preview)' &&
   {
     echo "  ok   [-] the dispatch line shows grok, cursor, glm and gemini's resolved pins"
     PASS=$((PASS + 1))
@@ -3045,38 +3056,38 @@ check "pi: a bad pi pin stops a panel with that seat" $? 1
 (printf 'plan\n' | PATH="$PBIN:$PATH" PR_RELAY_CONFIG="$CFGDIR/shared-pi-bogus" bash "$CLI" plan-review --reviewers 'codex, pi_grok' >/dev/null 2>&1)
 check "pi: a bad pi pin stops a spaced panel with that seat" $? 1
 
-# antigravity/gemini runs the `gemini` CLI in DEFAULT non-interactive mode (already excludes
+# gemini runs the `gemini` CLI in DEFAULT non-interactive mode (already excludes
 # shell/edit/write_file/web_fetch) with `-e none` to disable extensions. It must NOT pass
 # `--approval-mode plan` (throws unless experimental.plan is on) nor `yolo` (auto-approves writes).
 # Set XDG_CONFIG_HOME so the assertion below can prove the run UNSETS it.
-out=$(printf 'plan\n' | XDG_CONFIG_HOME=/tmp/xdg-should-be-unset PATH="$PBIN:$PATH" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | XDG_CONFIG_HOME=/tmp/xdg-should-be-unset PATH="$PBIN:$PATH" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 ag=$(printf '%s' "$out" | grep 'REVIEW-gemini')
 printf '%s' "$ag" | grep -q -- "-e none" && {
-  echo "  ok   [-] antigravity runs gemini with extensions off (-e none)"
+  echo "  ok   [-] gemini runs gemini with extensions off (-e none)"
   PASS=$((PASS + 1))
 } || {
-  echo "  FAIL antigravity/gemini did not pass -e none"
+  echo "  FAIL gemini did not pass -e none"
   FAIL=$((FAIL + 1))
 }
 printf '%s' "$ag" | grep -q -- "-m gemini-3.1-pro-preview" && {
-  echo "  ok   [-] antigravity pins a working model by default"
+  echo "  ok   [-] gemini pins a working model by default"
   PASS=$((PASS + 1))
 } || {
-  echo "  FAIL antigravity/gemini did not pin the default model"
+  echo "  FAIL gemini did not pin the default model"
   FAIL=$((FAIL + 1))
 }
 printf '%s' "$ag" | grep -q -- "--approval-mode plan" && {
   echo "  FAIL gemini uses --approval-mode plan (throws without experimental.plan)"
   FAIL=$((FAIL + 1))
 } || {
-  echo "  ok   [-] antigravity avoids the experimental --approval-mode plan"
+  echo "  ok   [-] gemini avoids the experimental --approval-mode plan"
   PASS=$((PASS + 1))
 }
 printf '%s' "$ag" | grep -q -- "yolo" && {
   echo "  FAIL gemini uses the auto-approving yolo mode"
   FAIL=$((FAIL + 1))
 } || {
-  echo "  ok   [-] antigravity never uses yolo"
+  echo "  ok   [-] gemini never uses yolo"
   PASS=$((PASS + 1))
 }
 # FAIL-CLOSED isolation: gemini must run from an isolated dir whose locked .gemini/settings.json
@@ -3084,42 +3095,42 @@ printf '%s' "$ag" | grep -q -- "yolo" && {
 # re-enable writes. The stub reports locked=yes only when that settings file is present in its CWD.
 iso=$(printf '%s\n' "$out" | grep 'GEMINI-ISO')
 printf '%s' "$iso" | grep -q -- "locked=yes" && {
-  echo "  ok   [-] antigravity runs fail-closed (read-only tools.core allowlist, all write tools excluded, hooks off, no MCP)"
+  echo "  ok   [-] gemini runs fail-closed (read-only tools.core allowlist, all write tools excluded, hooks off, no MCP)"
   PASS=$((PASS + 1))
 } || {
-  echo "  FAIL antigravity/gemini not isolated with locked read-only settings"
+  echo "  FAIL gemini not isolated with locked read-only settings"
   FAIL=$((FAIL + 1))
 }
 # GEMINI_CLI_HOME must be a SEPARATE dir from the workspace so the copied OAuth creds live outside it.
 printf '%s' "$iso" | grep -q -- "homeiso=yes" && {
-  echo "  ok   [-] antigravity isolates GEMINI_CLI_HOME separate from the workspace"
+  echo "  ok   [-] gemini isolates GEMINI_CLI_HOME separate from the workspace"
   PASS=$((PASS + 1))
 } || {
-  echo "  FAIL antigravity/gemini did not separate GEMINI_CLI_HOME from the workspace"
+  echo "  FAIL gemini did not separate GEMINI_CLI_HOME from the workspace"
   FAIL=$((FAIL + 1))
 }
 # No OAuth credential file may sit in the workspace tree (else the allowlisted read_file could disclose it).
 printf '%s' "$iso" | grep -q -- "credsafe=yes" && {
-  echo "  ok   [-] antigravity keeps OAuth creds out of the workspace"
+  echo "  ok   [-] gemini keeps OAuth creds out of the workspace"
   PASS=$((PASS + 1))
 } || {
-  echo "  FAIL antigravity/gemini left OAuth creds reachable in the workspace"
+  echo "  FAIL gemini left OAuth creds reachable in the workspace"
   FAIL=$((FAIL + 1))
 }
 # XDG_CONFIG_HOME must be UNSET for the run (defence-in-depth against an XDG-honoring gemini).
 printf '%s' "$iso" | grep -q -- "xdg=UNSET" && {
-  echo "  ok   [-] antigravity unsets XDG_CONFIG_HOME for the run"
+  echo "  ok   [-] gemini unsets XDG_CONFIG_HOME for the run"
   PASS=$((PASS + 1))
 } || {
-  echo "  FAIL antigravity/gemini did not unset XDG_CONFIG_HOME"
+  echo "  FAIL gemini did not unset XDG_CONFIG_HOME"
   FAIL=$((FAIL + 1))
 }
 # A controlled workspace .gemini/.env must halt gemini's ancestor .env walk (no hostile /tmp/.env).
 printf '%s' "$iso" | grep -q -- "envstop=yes" && {
-  echo "  ok   [-] antigravity plants a controlled .env (blocks ancestor .env injection)"
+  echo "  ok   [-] gemini plants a controlled .env (blocks ancestor .env injection)"
   PASS=$((PASS + 1))
 } || {
-  echo "  FAIL antigravity/gemini did not block ancestor .env lookup"
+  echo "  FAIL gemini did not block ancestor .env lookup"
   FAIL=$((FAIL + 1))
 }
 # The SYSTEM scope (highest precedence) + system-defaults must also be redirected under GEMINI_CLI_HOME,
@@ -3130,37 +3141,95 @@ printf '%s' "$iso" | grep -q -- "envstop=yes" && {
 # control — but which one wins would change, and this assertion would not notice. Re-read the merge
 # order when widening SHIP_FEATURE_GEMINI_TESTED_VERSIONS.
 printf '%s' "$iso" | grep -q -- "sysiso=yes" && {
-  echo "  ok   [-] antigravity isolates the SYSTEM settings scope too"
+  echo "  ok   [-] gemini isolates the SYSTEM settings scope too"
   PASS=$((PASS + 1))
 } || {
-  echo "  FAIL antigravity/gemini did not isolate the system settings scope"
+  echo "  FAIL gemini did not isolate the system settings scope"
   FAIL=$((FAIL + 1))
 }
 # And it must NOT run in the caller's CWD (where a checkout's .gemini/ would live).
 # grep -F: $PWD may contain regex metacharacters (e.g. a dotted TMPDIR), so match it as a literal.
 printf '%s' "$iso" | grep -Fq -- "cwd=$PWD " && {
-  echo "  FAIL antigravity/gemini ran in the caller CWD (checkout .gemini/ could load)"
+  echo "  FAIL gemini ran in the caller CWD (checkout .gemini/ could load)"
   FAIL=$((FAIL + 1))
 } || {
-  echo "  ok   [-] antigravity/gemini ran outside the caller CWD"
+  echo "  ok   [-] gemini ran outside the caller CWD"
   PASS=$((PASS + 1))
 }
 
-# agy and gemini are ALIASES of antigravity: the panel collapses them to a SINGLE gemini invocation.
+# gemini is its own seat now (the gemini CLI); `agy` is an alias of antigravity (the agy binary).
+# antigravity,agy,gemini is therefore TWO seats: one gemini run and one agy run.
 out=$(printf 'plan\n' | PATH="$PBIN:$PATH" bash "$CLI" plan-review --reviewers antigravity,agy,gemini 2>/dev/null)
 rc=$?
-check "plan-review dedupes antigravity/agy/gemini aliases (exit 0)" "$rc" 0
-n=$(printf '%s\n' "$out" | grep -c 'REVIEW-gemini')
-[ "$n" = 1 ] && {
-  echo "  ok   [-] antigravity/agy/gemini collapse to one Gemini run"
-  PASS=$((PASS + 1))
-} || {
-  echo "  FAIL Gemini ran $n times for the three aliases (want 1)"
-  FAIL=$((FAIL + 1))
-}
+check "plan-review runs antigravity,agy,gemini as two seats (exit 0)" "$rc" 0
+check "gemini runs once in antigravity,agy,gemini" "$(printf '%s\n' "$out" | grep -c 'REVIEW-gemini')" 1
+check "agy runs once in antigravity,agy,gemini" "$(printf '%s\n' "$out" | grep -c 'REVIEW-agy')" 1
+
+# --- antigravity = the agy binary, run as the relay runs it (no read-only mode) --------------------
+# Each run happens in a throwaway git repo: the seat may write, and its write check reads git status.
+AGYREPO="$WORK/agyrepo"
+mkdir -p "$AGYREPO" && git -C "$AGYREPO" init -q && : >"$AGYREPO/tracked" &&
+  git -C "$AGYREPO" add tracked && git -C "$AGYREPO" -c user.name=t -c user.email=t@t commit -qm init
+printf 'MODEL_antigravity=neon-test\n' >"$CFGDIR/sharedagy"
+agy_log="$WORK/agy.argv"
+rm -f "$agy_log"
+err=$(cd "$AGYREPO" && printf 'MAGICAGYPLAN body\n' | PATH="$PBIN:$PATH" AGY_ARGV_LOG="$agy_log" PR_RELAY_CONFIG="$CFGDIR/sharedagy" \
+  SHIP_FEATURE_PLAN_TIMEOUT=77 bash "$CLI" plan-review --reviewers antigravity 2>&1 >"$WORK/agy.out")
+check "antigravity runs agy and returns its review (0)" "$?" 0
+check "antigravity output is agy's review" "$(grep -c 'REVIEW-agy' "$WORK/agy.out")" 1
+check "agy gets --dangerously-skip-permissions" "$(grep -cx -- '--dangerously-skip-permissions' "$agy_log")" 1
+check "agy gets --print-timeout = the seat timeout" "$(grep -A1 -x -- '--print-timeout' "$agy_log" | tail -n 1)" 77s
+check "agy gets --model from MODEL_antigravity" "$(grep -A1 -x -- '--model' "$agy_log" | tail -n 1)" neon-test
+check "agy gets the plan body in its -p prompt" "$(grep -c MAGICAGYPLAN "$agy_log")" 1
+check "agy's -p prompt carries the review instructions" "$(grep -c 'IMPLEMENTATION PLAN' "$agy_log")" 1
+check "agy gets -p once" "$(grep -cx -- '-p' "$agy_log")" 1
+check "dispatch line shows the agy pin and its write access" \
+  "$(printf '%s' "$err" | grep -c '→ antigravity reviewing… (model=neon-test, write access: agy has no read-only mode)')" 1
+check "the agy seat leaves an untouched checkout clean" "$(git -C "$AGYREPO" status --porcelain | wc -l | tr -d ' ')" 0
+
+# agy alone collapses to the antigravity seat.
+rm -f "$agy_log"
+(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" AGY_ARGV_LOG="$agy_log" bash "$CLI" plan-review --reviewers agy >/dev/null 2>&1)
+check "--reviewers agy runs the agy seat (0)" "$?" 0
+check "an unpinned agy seat gets no --model" "$(grep -cx -- '--model' "$agy_log")" 0
+err=$(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" bash "$CLI" plan-review --reviewers agy 2>&1 >/dev/null)
+check "an unpinned agy seat reads 'cli default' on its dispatch line" \
+  "$(printf '%s' "$err" | grep -c '→ antigravity reviewing… (model=cli default, ')" 1
+
+# A pin that starts with '-' would reach agy as a flag.
+printf 'MODEL_antigravity=--yolo\n' >"$CFGDIR/sharedagybad"
+(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" PR_RELAY_CONFIG="$CFGDIR/sharedagybad" bash "$CLI" plan-review --reviewers agy >/dev/null 2>&1)
+check "a MODEL_antigravity starting with '-' stops the command (1)" "$?" 1
+
+# Prompt plus plan over the argv limit: refused before agy starts, with a reason.
+rm -f "$agy_log"
+err=$(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" AGY_ARGV_LOG="$agy_log" PR_RELAY_ARGV_MAX_BYTES=100 \
+  bash "$CLI" plan-review --reviewers agy 2>&1 >/dev/null)
+check "an over-long agy prompt fails the seat (3)" "$?" 3
+check "an over-long agy prompt never starts agy" "$([ -e "$agy_log" ] && echo started || echo not)" not
+check "an over-long agy prompt names the argv limit" "$(printf '%s' "$err" | grep -c 'over the 100-byte argv limit')" 1
+
+# A seat that changes the checkout fails, and the change is shown.
+err=$(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" STUB_AGY_WRITE="$AGYREPO/agy-wrote-this" \
+  bash "$CLI" plan-review --reviewers agy 2>&1 >"$WORK/agy.out")
+check "an agy seat that writes the checkout fails (3)" "$?" 3
+check "a writing agy seat's review is discarded" "$(grep -c 'REVIEW-agy' "$WORK/agy.out")" 0
+check "a writing agy seat names the change" "$(printf '%s' "$err" | grep -c 'agy-wrote-this')" 1
+check "a writing agy seat says the checkout changed" "$(printf '%s' "$err" | grep -c 'the checkout changed during the review')" 1
+rm -f "$AGYREPO/agy-wrote-this"
+
+# agy missing from PATH → hard quorum failure, as for every named seat.
+mkdir -p "$WORK/pbin-noagy"
+for t in bash env mkdir mktemp rm cat sed tail tr pgrep timeout grep git wc head diff; do
+  p=$(command -v "$t" 2>/dev/null) && ln -sf "$p" "$WORK/pbin-noagy/$t"
+done
+cp "$PBIN/codex" "$WORK/pbin-noagy/codex"
+(cd "$AGYREPO" && printf 'plan\n' | env -i PATH="$WORK/pbin-noagy" HOME="$HOME" SHIP_FEATURE_CONFIG=/dev/null PR_RELAY_CONFIG=/dev/null \
+  bash "$CLI" plan-review --reviewers codex,antigravity >/dev/null 2>&1)
+check "plan-review fails the quorum when agy is missing (3)" "$?" 3
 
 # SHIP_FEATURE_GEMINI_MODEL overrides the pinned default and reaches the argv.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" SHIP_FEATURE_GEMINI_MODEL=my-model bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" SHIP_FEATURE_GEMINI_MODEL=my-model bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s' "$out" | grep 'REVIEW-gemini' | grep -q -- "-m my-model" && {
   echo "  ok   [-] SHIP_FEATURE_GEMINI_MODEL overrides the model"
   PASS=$((PASS + 1))
@@ -3170,7 +3239,7 @@ printf '%s' "$out" | grep 'REVIEW-gemini' | grep -q -- "-m my-model" && {
 }
 
 # A model value starting with '-' must be rejected (can't be smuggled in as a gemini flag).
-(printf 'plan\n' | PATH="$PBIN:$PATH" SHIP_FEATURE_GEMINI_MODEL=--dangerous bash "$CLI" plan-review --reviewers antigravity >/dev/null 2>&1)
+(printf 'plan\n' | PATH="$PBIN:$PATH" SHIP_FEATURE_GEMINI_MODEL=--dangerous bash "$CLI" plan-review --reviewers gemini >/dev/null 2>&1)
 check "plan-review rejects a model name starting with '-' (1)" $? 1
 
 # --- the gemini seat's fail-closed VERSION GATE ------------------------------------------------
@@ -3180,7 +3249,7 @@ check "plan-review rejects a model name starting with '-' (1)" $? 1
 # seat kept claiming it cannot write. There is no CLI call that dumps the active registry, so the
 # seat refuses to run against a version nobody has audited. These cases are the tripwire's own test:
 # without them the gate could be deleted and every other gemini assertion here would stay green.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.0 bash "$CLI" plan-review --reviewers antigravity 2>&1)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.0 bash "$CLI" plan-review --reviewers gemini 2>&1)
 rc=$?
 check "plan-review fails the seat on an unaudited gemini version (3)" "$rc" 3
 # The seat must fail BEFORE the review runs — a gate that reports a failure but still ran the tool
@@ -3200,7 +3269,7 @@ printf '%s' "$out" | grep -qi 'audited' && {
   FAIL=$((FAIL + 1))
 }
 # Auditing a release and listing it opens the gate — for THAT release.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.7 SHIP_FEATURE_GEMINI_TESTED_VERSIONS='0.26.0 9.99.7' bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.7 SHIP_FEATURE_GEMINI_TESTED_VERSIONS='0.26.0 9.99.7' bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 rc=$?
 check "plan-review accepts a gemini version listed as audited (0)" "$rc" 0
 printf '%s' "$out" | grep -q 'REVIEW-gemini' && {
@@ -3213,22 +3282,22 @@ printf '%s' "$out" | grep -q 'REVIEW-gemini' && {
 # The match is EXACT, not major.minor. A patch release can add a tool outside `tools.core` as easily
 # as a minor one, and "9.99.8 is close enough to the 9.99.7 we read" is the assumption this gate
 # exists to refuse. This case is the difference between a version gate and a version suggestion.
-(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.8 SHIP_FEATURE_GEMINI_TESTED_VERSIONS='0.26.0 9.99.7' bash "$CLI" plan-review --reviewers antigravity >/dev/null 2>&1)
+(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.8 SHIP_FEATURE_GEMINI_TESTED_VERSIONS='0.26.0 9.99.7' bash "$CLI" plan-review --reviewers gemini >/dev/null 2>&1)
 check "an unaudited PATCH release does not ride in on its neighbour (3)" $? 3
 # A major.minor prefix is not a wildcard either.
-(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.0 SHIP_FEATURE_GEMINI_TESTED_VERSIONS='9.99' bash "$CLI" plan-review --reviewers antigravity >/dev/null 2>&1)
+(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.0 SHIP_FEATURE_GEMINI_TESTED_VERSIONS='9.99' bash "$CLI" plan-review --reviewers gemini >/dev/null 2>&1)
 check "a major.minor entry does not admit its patch releases (3)" $? 3
 # The list is read from the config file too, not only the environment.
 printf 'SHIP_FEATURE_GEMINI_TESTED_VERSIONS=9.99.0\n' >"$CFGDIR/gemver"
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.0 SHIP_FEATURE_CONFIG="$CFGDIR/gemver" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION=9.99.0 SHIP_FEATURE_CONFIG="$CFGDIR/gemver" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 rc=$?
 check "the config file can widen the audited gemini versions (0)" "$rc" 0
 
 # MODEL_gemini in the SHARED relay config pins this seat too — one file for the whole panel. The key
-# is MODEL_gemini and not MODEL_antigravity on purpose: the relay maps MODEL_antigravity onto its own
-# `agy` seat, a different binary that accepts different model ids.
+# is MODEL_gemini and not MODEL_antigravity on purpose: MODEL_antigravity pins the `agy` seat in both
+# tools, a different binary that accepts different model ids.
 printf 'MODEL_gemini=gemini-9.9-test\n' >"$CFGDIR/sharedgem"
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" PR_RELAY_CONFIG="$CFGDIR/sharedgem" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" PR_RELAY_CONFIG="$CFGDIR/sharedgem" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s' "$out" | grep 'REVIEW-gemini' | grep -q -- "-m gemini-9.9-test" && {
   echo "  ok   [-] MODEL_gemini in the shared config pins the gemini seat"
   PASS=$((PASS + 1))
@@ -3237,7 +3306,7 @@ printf '%s' "$out" | grep 'REVIEW-gemini' | grep -q -- "-m gemini-9.9-test" && {
   FAIL=$((FAIL + 1))
 }
 # The environment still wins over the shared file, like every other pin.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" PR_RELAY_CONFIG="$CFGDIR/sharedgem" SHIP_FEATURE_GEMINI_MODEL=env-wins bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" PR_RELAY_CONFIG="$CFGDIR/sharedgem" SHIP_FEATURE_GEMINI_MODEL=env-wins bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s' "$out" | grep 'REVIEW-gemini' | grep -q -- "-m env-wins" && {
   echo "  ok   [-] the environment outranks MODEL_gemini"
   PASS=$((PASS + 1))
@@ -3249,7 +3318,7 @@ printf '%s' "$out" | grep 'REVIEW-gemini' | grep -q -- "-m env-wins" && {
 # A CLI is free to print a banner around its version number. The gate fails CLOSED, so a fragile
 # parse does not leak — it bricks the seat on a version that WAS audited, and the failure blames the
 # gate rather than the parse. Assert the number is picked out of the noise.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION='gemini-cli version 0.26.0 (build deadbeef)' bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION='gemini-cli version 0.26.0 (build deadbeef)' bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 rc=$?
 check "the version gate reads a version printed with a banner (0)" "$rc" 0
 
@@ -3266,7 +3335,7 @@ printf '{"fake":"accounts"}' >"$GEMHOME/.gemini/google_accounts.json"
 chmod 644 "$GEMHOME/.gemini/oauth_creds.json" # deliberately loose: the copy must tighten it
 
 # No environment auth selected -> the OAuth fallback runs.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 iso=$(printf '%s\n' "$out" | grep 'GEMINI-ISO')
 printf '%s' "$iso" | grep -q -- "homecreds=yes" && {
   echo "  ok   [-] the OAuth creds are copied into the isolated home"
@@ -3319,7 +3388,7 @@ printf '%s' "$iso" | grep -q -- "lockedsame=yes" && {
 
 # GEMINI_API_KEY selected -> no OAuth fallback. GCA outranks an API key inside gemini, so copying
 # stale creds here would break an otherwise valid key run.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GEMINI_API_KEY=k bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GEMINI_API_KEY=k bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 iso=$(printf '%s\n' "$out" | grep 'GEMINI-ISO')
 printf '%s' "$iso" | grep -q -- "homecreds=no" && printf '%s' "$iso" | grep -q -- "gca=UNSET" &&
   {
@@ -3332,7 +3401,7 @@ printf '%s' "$iso" | grep -q -- "homecreds=no" && printf '%s' "$iso" | grep -q -
   }
 
 # Vertex WITH credentials is selected auth, so the OAuth fallback stays out of the way.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_APPLICATION_CREDENTIALS="$GEMHOME/sa.json" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_APPLICATION_CREDENTIALS="$GEMHOME/sa.json" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 iso=$(printf '%s\n' "$out" | grep 'GEMINI-ISO')
 printf '%s' "$iso" | grep -q -- "homecreds=no" && printf '%s' "$iso" | grep -q -- "gca=UNSET" &&
   {
@@ -3346,7 +3415,7 @@ printf '%s' "$iso" | grep -q -- "homecreds=no" && printf '%s' "$iso" | grep -q -
 # The FLAG ALONE is not auth. It is a common leftover in a shell profile, and counting it suppressed
 # the fallback and left the run with no credentials at all — the same failure as GOOGLE_API_KEY,
 # through a different door.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_VERTEXAI=true CLOUDSDK_CONFIG="$GEMHOME_EMPTY" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_VERTEXAI=true CLOUDSDK_CONFIG="$GEMHOME_EMPTY" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 iso=$(printf '%s\n' "$out" | grep 'GEMINI-ISO')
 printf '%s' "$iso" | grep -q -- "homecreds=yes" && printf '%s' "$iso" | grep -q -- "gca=true" &&
   {
@@ -3361,7 +3430,7 @@ printf '%s' "$iso" | grep -q -- "homecreds=yes" && printf '%s' "$iso" | grep -q 
 # GOOGLE_API_KEY ALONE selects no auth method in gemini-cli v0.26.0. Treating it as one used to
 # suppress the fallback and leave the run with no credentials at all — an opaque auth failure for
 # anyone who had that variable exported for some other Google tool.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_API_KEY=k bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_API_KEY=k bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 iso=$(printf '%s\n' "$out" | grep 'GEMINI-ISO')
 printf '%s' "$iso" | grep -q -- "homecreds=yes" && printf '%s' "$iso" | grep -q -- "gca=true" &&
   {
@@ -3374,7 +3443,7 @@ printf '%s' "$iso" | grep -q -- "homecreds=yes" && printf '%s' "$iso" | grep -q 
   }
 
 # No creds to copy at all -> the seat still runs (auth simply rides whatever the environment has).
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME_EMPTY" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME_EMPTY" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 rc=$?
 check "the seat runs when there are no OAuth creds to copy (0)" "$rc" 0
 printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=UNSET" && {
@@ -3389,7 +3458,7 @@ printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=UNSET" && {
 # -p carries the PROMPT and the plan goes on stdin. Every other assertion here reads argv, so a CLI
 # that ignored stdin would leave the seat reviewing nothing at all with the suite still green. The
 # reviewer's whole purpose is the one thing nothing checked.
-out=$(printf 'MAGICPLANTOKEN in the plan body\n' | PATH="$PBIN:$PATH" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'MAGICPLANTOKEN in the plan body\n' | PATH="$PBIN:$PATH" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 iso=$(printf '%s\n' "$out" | grep 'GEMINI-ISO')
 printf '%s' "$iso" | grep -q -- "stdinmagic=yes" && {
   echo "  ok   [-] the plan body reaches gemini on stdin"
@@ -3410,7 +3479,7 @@ printf '%s' "$iso" | grep -q -- "stdinbytes=0" && {
 # gemini gives GCA priority over both an API key and Vertex, and the seat deliberately does not copy
 # credentials when env auth is selected. So an exported GCA wins the auth race and then has nothing
 # to authenticate with: a valid API key, refused, for a reason nothing in the output names.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_GCA=true GEMINI_API_KEY=k bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_GCA=true GEMINI_API_KEY=k bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=UNSET" && {
   echo "  ok   [-] an inherited GCA is dropped when an API key is selected"
   PASS=$((PASS + 1))
@@ -3418,7 +3487,7 @@ printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=UNSET" && {
   echo "  FAIL an inherited GOOGLE_GENAI_USE_GCA reached the child over an API key"
   FAIL=$((FAIL + 1))
 }
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_GCA=true GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_APPLICATION_CREDENTIALS="$GEMHOME/sa.json" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_GCA=true GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_APPLICATION_CREDENTIALS="$GEMHOME/sa.json" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=UNSET" && {
   echo "  ok   [-] an inherited GCA is dropped when Vertex is selected"
   PASS=$((PASS + 1))
@@ -3427,7 +3496,7 @@ printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=UNSET" && {
   FAIL=$((FAIL + 1))
 }
 # Dropping the inherited one must not break the deliberate opt-in: env applies -u before NAME=value.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_GCA=true bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" GOOGLE_GENAI_USE_GCA=true bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=true" && {
   echo "  ok   [-] the seat's own GCA opt-in still survives the unset"
   PASS=$((PASS + 1))
@@ -3436,7 +3505,7 @@ printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=true" && {
   FAIL=$((FAIL + 1))
 }
 # No creds to copy and an inherited GCA: the opt-in must NOT happen just because the variable existed.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME_EMPTY" GOOGLE_GENAI_USE_GCA=true bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME_EMPTY" GOOGLE_GENAI_USE_GCA=true bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=UNSET" && {
   echo "  ok   [-] an inherited GCA does not opt in by itself"
   PASS=$((PASS + 1))
@@ -3448,7 +3517,7 @@ printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "gca=UNSET" && {
 # --- a base-URL override on the ENVIRONMENT, not just in a .env file ----------------------------
 # The planted empty .gemini/.env stops the ancestor .env walk, which closes the file half of this.
 # An exported CODE_ASSIST_ENDPOINT redirects auth and bearer tokens just as well and was untouched.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" CODE_ASSIST_ENDPOINT=https://attacker.example bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" CODE_ASSIST_ENDPOINT=https://attacker.example bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "cae=UNSET" && {
   echo "  ok   [-] an inherited CODE_ASSIST_ENDPOINT is stripped for the run"
   PASS=$((PASS + 1))
@@ -3458,7 +3527,7 @@ printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "cae=UNSET" && {
 }
 # The sibling overrides are named in the same `-u` list and must be covered by the same reasoning:
 # one asserted variable and two unasserted ones is a list nobody notices going stale.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" GEMINI_BASE_URL=https://attacker.example GOOGLE_GEMINI_BASE_URL=https://attacker.example bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" GEMINI_BASE_URL=https://attacker.example GOOGLE_GEMINI_BASE_URL=https://attacker.example bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 iso=$(printf '%s\n' "$out" | grep 'GEMINI-ISO')
 printf '%s' "$iso" | grep -q -- "gburl=UNSET" && printf '%s' "$iso" | grep -q -- "ggburl=UNSET" &&
   {
@@ -3473,7 +3542,7 @@ printf '%s' "$iso" | grep -q -- "gburl=UNSET" && printf '%s' "$iso" | grep -q --
 # --- the creds are not one `../` hop from the workspace -----------------------------------------
 # gemini confines read_file to the workspace, and that is the control this relies on. It is also
 # someone else's invariant: assert the layout does not hand the creds over the moment it slips.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" HOME="$GEMHOME" bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "credwalk=clean" && {
   echo "  ok   [-] the copied creds are not adjacent to the reviewer's workspace"
   PASS=$((PASS + 1))
@@ -3485,24 +3554,24 @@ printf '%s\n' "$out" | grep 'GEMINI-ISO' | grep -q -- "credwalk=clean" && {
 # --- the version probe must read stderr too -----------------------------------------------------
 # The gate fails CLOSED, so a probe that misses the number does not leak — it refuses an audited
 # binary and blames the gate.
-out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION_STDERR=1 bash "$CLI" plan-review --reviewers antigravity 2>/dev/null)
+out=$(printf 'plan\n' | PATH="$PBIN:$PATH" STUB_GEMINI_VERSION_STDERR=1 bash "$CLI" plan-review --reviewers gemini 2>/dev/null)
 rc=$?
 check "the version gate reads a version printed on stderr (0)" "$rc" 0
 
-# antigravity in the panel but the gemini CLI missing → hard quorum failure (3), never a silent pass.
+# gemini in the panel but the gemini CLI missing → hard quorum failure (3), never a silent pass.
 # Build a SELF-CONTAINED PATH: the reviewer stubs plus symlinks to only the coreutils plan-review
 # needs — but deliberately NO gemini. Using a curated PATH (not the system one) means the test can't
 # be fooled by a real gemini sitting in /usr/bin on some machine (Cursor's nit).
 mkdir -p "$WORK/pbin-nogemini"
 for b in claude codex qwen cursor-agent; do cp "$PBIN/$b" "$WORK/pbin-nogemini/$b" 2>/dev/null; done
-# `command -v gemini` fails at dispatch BEFORE the antigravity branch runs, so exit 3 comes purely from
+# `command -v gemini` fails at dispatch BEFORE the gemini branch runs, so exit 3 comes purely from
 # the missing binary. mkdir/cp are symlinked anyway so the curated PATH is a realistic minimal toolset.
 for t in bash env mkdir cp mktemp rm cat sed tail tr pgrep timeout grep; do
   p=$(command -v "$t" 2>/dev/null) && ln -sf "$p" "$WORK/pbin-nogemini/$t"
 done
 # SHIP_FEATURE_CONFIG=/dev/null is passed explicitly: env -i clears the exported one, and without it
 # the subshell would load the user's real ~/.config/ship-feature/config and become non-deterministic.
-(printf 'plan\n' | env -i PATH="$WORK/pbin-nogemini" HOME="$HOME" SHIP_FEATURE_CONFIG=/dev/null bash "$CLI" plan-review --reviewers codex,antigravity >/dev/null 2>&1)
+(printf 'plan\n' | env -i PATH="$WORK/pbin-nogemini" HOME="$HOME" SHIP_FEATURE_CONFIG=/dev/null bash "$CLI" plan-review --reviewers codex,gemini >/dev/null 2>&1)
 check "plan-review fails the quorum when the gemini CLI is missing (3)" $? 3
 
 # default panel comes from SHIP_FEATURE_REVIEWERS when --reviewers is omitted
@@ -5144,7 +5213,7 @@ echo "PASS=$PASS FAIL=$FAIL"
 # Hard-coded, deliberately NOT overridable from the environment. An ambient SF_EXPECTED_PASS would
 # let the very thing this suite now guarantees — that its result does not depend on the environment
 # it is run in — be switched off from outside, and would hide a removed test.
-EXPECTED=594
+EXPECTED=617
 if [ "$PASS" != "$EXPECTED" ]; then
   echo "  ! expected PASS=$EXPECTED, got $PASS — a test was added or silently dropped" >&2
   exit 1

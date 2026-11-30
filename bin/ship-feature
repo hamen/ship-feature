@@ -68,8 +68,9 @@ while [ -L "$sf_self" ]; do
 done
 SF_RELAY_DIR="$(cd -- "$(sf_dir_of "$sf_self")/../relay" 2>/dev/null && pwd -P)" ||
   die "no relay/ next to $sf_self: install ship-feature from a full clone (install.sh)"
-[ -f "$SF_RELAY_DIR/lib-panel.sh" ] && [ -f "$SF_RELAY_DIR/lib-opencode.sh" ] && [ -f "$SF_RELAY_DIR/lib-pi.sh" ] ||
-  die "relay/lib-panel.sh, lib-opencode.sh or lib-pi.sh is missing in $SF_RELAY_DIR: the clone is incomplete"
+[ -f "$SF_RELAY_DIR/lib-panel.sh" ] && [ -f "$SF_RELAY_DIR/lib-opencode.sh" ] && [ -f "$SF_RELAY_DIR/lib-pi.sh" ] &&
+  [ -f "$SF_RELAY_DIR/lib-argv.sh" ] ||
+  die "relay/lib-panel.sh, lib-opencode.sh, lib-pi.sh or lib-argv.sh is missing in $SF_RELAY_DIR: the clone is incomplete"
 # shellcheck source=relay/lib-panel.sh
 . "$SF_RELAY_DIR/lib-panel.sh"
 # The path helpers pi_resolve_node uses (opencode_abs_path, opencode_target_in_repo).
@@ -77,6 +78,10 @@ SF_RELAY_DIR="$(cd -- "$(sf_dir_of "$sf_self")/../relay" 2>/dev/null && pwd -P)"
 . "$SF_RELAY_DIR/lib-opencode.sh"
 # shellcheck source=relay/lib-pi.sh
 . "$SF_RELAY_DIR/lib-pi.sh"
+# The argv size guard (argv_limit, argv_bytes) for the agy plan-review seat, which takes its prompt
+# as one argv element.
+# shellcheck source=relay/lib-argv.sh
+. "$SF_RELAY_DIR/lib-argv.sh"
 
 # Kill a process AND its whole descendant tree, children first. Walking by PPID
 # (`pgrep -P`) rather than by process group is deliberate: `timeout` puts its child in
@@ -241,9 +246,9 @@ load_config() {
       # The gemini seat's pins live in the SHIP_FEATURE_* namespace, NOT the vendor-shaped
       # <SEAT>_REVIEW_MODEL shape of the pins above, and deliberately so. Those names are
       # vendor-shaped for exactly one reason: `pr-review-relay` reads them from this same file.
-      # The relay has no gemini seat — its `antigravity` seat runs the `agy` binary and takes
-      # AGY_REVIEW_MODEL — so a vendor-shaped name here would buy nothing and would invite the two
-      # to be pinned as if they were one seat. They are not: different binaries, different accepted
+      # The relay has no gemini seat — its `antigravity` seat (and plan-review's, since 2026-11-29)
+      # runs the `agy` binary and takes AGY_REVIEW_MODEL — so a vendor-shaped name here would buy
+      # nothing and would invite the two to be pinned as if they were one seat. They are not: different binaries, different accepted
       # model ids.
       # NON-EMPTY (${VAR:-}) like the model pins above, not ${VAR+x}: an empty model pin means
       # nothing at all, so it must not count as "defined" and block the shared file.
@@ -294,8 +299,12 @@ load_shared_panel_config() {
   sf_take_shared EFFORT_pi_glm PI_GLM_REVIEW_EFFORT local nonempty
   sf_take_shared MODEL_pi_grok PI_GROK_REVIEW_MODEL local nonempty
   sf_take_shared EFFORT_pi_grok PI_GROK_REVIEW_EFFORT local nonempty
-  # `MODEL_gemini` is the `gemini` binary behind plan-review's antigravity seat. The relay's
-  # MODEL_antigravity is its `agy` seat: two binaries, two keys.
+  # Two binaries, two keys. `MODEL_antigravity` pins the `agy` binary, the same key the relay's
+  # antigravity seat reads, so one line pins Gemini Neon on both panels. `MODEL_gemini` pins the
+  # `gemini` binary behind plan-review's separate `gemini` seat. Not exported: the relay reads
+  # AGY_REVIEW_MODEL from the environment too, and a value pushed at a relay child would sit on top
+  # of its own config.
+  sf_take_shared MODEL_antigravity AGY_REVIEW_MODEL local nonempty
   sf_take_shared MODEL_gemini SHIP_FEATURE_GEMINI_MODEL local nonempty
   # `set`, not `nonempty`: an explicitly empty SHIP_FEATURE_REVIEWERS means "no injected quorum"
   # on purpose, and that must survive a value in this file.
@@ -534,33 +543,36 @@ cmd_relay() {
 # any code is written — the cheap gate that catches wrong assumptions and stale facts.
 # Unlike `relay` (which reviews a PR via pr-review-relay and posts comments), this
 # reviews a local plan file / stdin and prints each review to the terminal. Nothing
-# is posted anywhere; nothing is written.
+# is posted anywhere. Nothing is written, with ONE exception: the antigravity seat (below).
 #
-# Supported reviewers are ONLY those that can be run genuinely read-only over the plan
-# text: claude (--permission-mode plan + --safe-mode, so no checkout hooks/plugins/MCP
+# Supported reviewers are those that can be run genuinely read-only over the plan
+# text, plus antigravity: claude (--permission-mode plan + --safe-mode, so no checkout hooks/plugins/MCP
 # load either), codex (--sandbox read-only), cursor (--mode=ask,
 # Q&A, on a model pinned away from Cursor's Auto — see CURSOR_REVIEW_MODEL below),
 # glm (the opencode runner, model pinned via GLM_REVIEW_MODEL — see below — and pinned
 # read-only by OPENCODE_CONFIG_CONTENT — opencode's
 # highest-precedence config layer — denying `edit`+`bash` so nothing can be written even via
 # shell, reading the checkout unless it carries its own opencode config, plus `--pure` and
-# `--agent plan`), and antigravity via the `gemini` CLI run FAIL-CLOSED (see plan_review_with):
+# `--agent plan`), and gemini via the `gemini` CLI run FAIL-CLOSED (see plan_review_with):
 # an isolated GEMINI_CLI_HOME and workspace whose locked settings.json allowlists only read-only
 # tools, disables hooks and loads no MCP, so no user- or checkout-scope config contributes a write
-# tool. NOTE the deliberate overloading: in plan-review the reviewer name `antigravity` (aliases
-# `agy`, `gemini`) maps to the `gemini` CLI — the only Gemini binary with a genuine read-only mode —
-# whereas in `relay` `antigravity` maps to `agy`. TRADEOFF: because the run is fully isolated,
-# gemini reviews the PLAN TEXT ONLY and cannot read the checkout; deep codebase fact-checking is the
-# PR cross-review stage's job, not this cheap plan gate.
+# tool. TRADEOFF: because the run is fully isolated, gemini reviews the PLAN TEXT ONLY and cannot
+# read the checkout.
+# antigravity (alias agy) runs the `agy` binary as the relay does, in the checkout, with
+# --dangerously-skip-permissions: agy has NO read-only mode, so this seat CAN WRITE. It is the one
+# exception to the guarantee above, chosen on 2026-11-29 so Gemini Neon reviews plans on the
+# AI Pro login. The dispatch line says so, and a seat that changes the checkout's git status
+# fails (see plan_review_with). Until 2026-11-29 `antigravity` (and `agy`, `gemini`) meant the
+# gemini CLI here; `gemini` is now its own seat.
 # pi_glm and pi_grok run the `pi` binary (https://pi.dev), one model each, with the relay seats' names
 # and pins: in the checkout, with only pi's read-only built-in tools (`--tools read,grep,find,ls`) and
 # none of the checkout's own pi config, context files, extensions or MCP servers (see plan_review_with).
 # Bare `opencode` is RELAY-ONLY here — a bare `opencode run` uses the all-allow build agent — so if
 # listed it is skipped with a warning, never run. That keeps the "read-only, nothing is written"
-# guarantee true for the whole set that actually runs.
+# guarantee true for every seat that runs except antigravity.
 plan_tool_for() { case "$1" in
   claude) echo claude ;; codex) echo codex ;; cursor) echo cursor-agent ;; glm) echo opencode ;;
-  grok) echo grok ;; antigravity) echo gemini ;; pi_glm | pi_grok) echo pi ;; *) echo "" ;; esac }
+  grok) echo grok ;; antigravity) echo agy ;; gemini) echo gemini ;; pi_glm | pi_grok) echo pi ;; *) echo "" ;; esac }
 
 # The pi seats take two names from relay/lib-pi.sh: PI_EFFORT_LEVELS, the --thinking levels pi
 # accepts (the `case` in cmd_plan_review names the same words, and a test pins the two together),
@@ -576,7 +588,8 @@ plan_tool_for() { case "$1" in
 # MODEL_grok / EFFORT_grok. Plan-review called it `grok45high` and ran it at a hardcoded high
 # effort; that name is now a deprecated alias (see the dispatch loop). A SHIP_FEATURE_REVIEWERS
 # fallback that includes `grok` therefore RUNS it here, and needs the grok CLI installed.
-# `antigravity`/`agy` are NO LONGER relay-only: they run here as the isolated `gemini` seat above.
+# `antigravity`/`agy` are NO LONGER relay-only: they run here as the agy seat above (with write
+# access), and `gemini` runs the isolated gemini CLI.
 plan_relay_only() { case "$1" in opencode) return 0 ;; *) return 1 ;; esac }
 
 cmd_plan_review() {
@@ -922,7 +935,8 @@ have found something serious, write it down before you go looking for the next t
       grok) printf ' (model=%s, effort=%s)' "$GROK_REVIEW_MODEL" "$GROK_REVIEW_EFFORT" ;;
       cursor) printf ' (model=%s)' "$CURSOR_REVIEW_MODEL" ;;
       glm) printf ' (model=%s)' "$GLM_REVIEW_MODEL" ;;
-      antigravity) printf ' (model=%s)' "$GEMINI_MODEL" ;;
+      antigravity) printf ' (model=%s, write access: agy has no read-only mode)' "${AGY_REVIEW_MODEL:-cli default}" ;;
+      gemini) printf ' (model=%s)' "$GEMINI_MODEL" ;;
       pi_glm) printf ' (model=%s, effort=%s)' "$PI_GLM_REVIEW_MODEL" "$PI_GLM_REVIEW_EFFORT" ;;
       pi_grok) printf ' (model=%s, effort=%s)' "$PI_GROK_REVIEW_MODEL" "$PI_GROK_REVIEW_EFFORT" ;;
     esac
@@ -938,10 +952,15 @@ have found something serious, write it down before you go looking for the next t
   case "$GEMINI_MODEL" in -*) die "invalid SHIP_FEATURE_GEMINI_MODEL: '$GEMINI_MODEL' (must not start with '-')." ;; esac
 
   # The gemini-cli releases whose TOOL REGISTRY this seat has been audited against. See the gate in
-  # the antigravity arm of plan_review_with for why a version pin is load-bearing here and not
+  # the gemini arm of plan_review_with for why a version pin is load-bearing here and not
   # merely tidy. EXACT versions, space- or comma-separated — a patch release can add a tool as
   # easily as a minor one.
   local GEMINI_TESTED="${SHIP_FEATURE_GEMINI_TESTED_VERSIONS:-0.26.0}"
+
+  # The agy seat's pin reaches agy as the argument to --model; a leading '-' would be parsed as a flag.
+  case "${AGY_REVIEW_MODEL:-}" in -*) die "invalid AGY_REVIEW_MODEL: '$AGY_REVIEW_MODEL' (MODEL_antigravity; must not start with '-')." ;; esac
+  # Seconds the outer timeout gives agy on top of its own --print-timeout (the relay's AGY_GRACE).
+  local AGY_GRACE=10
 
   # The locked, read-only settings the isolated gemini run loads (a single line so the heredoc-free
   # printf stays Bash 3.2-safe).
@@ -1381,6 +1400,53 @@ have found something serious, write it down before you go looking for the next t
         fi
         ;;
       antigravity)
+        # The `agy` binary, run the way the relay's antigravity seat runs it, so Gemini Neon reviews
+        # plans on the same login and pin (MODEL_antigravity) as code. In the checkout, so it can
+        # check the plan against the code.
+        #
+        # THIS SEAT IS NOT READ-ONLY, and is the one exception to that guarantee in plan-review. agy
+        # has no read-only mode: `--mode plan -p` writes nothing but returns no review, and the only
+        # headless mode is --dangerously-skip-permissions, which can write files and run commands.
+        # Ivan chose this on 2026-11-29 over a bwrap box (tested, and kept as a follow-up for both
+        # panels). The dispatch line says so on every run. What is kept: the checkout's git status is
+        # compared before and after, and a seat that changed it fails, so a write in the tree is
+        # loud. A write outside the tree is not detected.
+        #
+        # The prompt and the plan go in ONE argv element (agy reads no stdin), so the relay's size
+        # guard (relay/lib-argv.sh) refuses an over-long one before exec fails with E2BIG.
+        # agy enforces its own --print-timeout (default 5m) on top of ours: it gets our budget, and
+        # the outer timeout gets AGY_GRACE more, so agy reaches its limit first and says so.
+        local agy_el agy_lim agy_before agy_after
+        local -a agy_model_args=()
+        [ -n "${AGY_REVIEW_MODEL:-}" ] && agy_model_args=(--model "$AGY_REVIEW_MODEL")
+        agy_el="$(printf '%s\n\n--- PLAN ---\n~~~~plan\n%s\n~~~~\n--- END PLAN ---\n' "$PROMPT" "$plan")"
+        agy_lim="$(argv_limit)"
+        if [ "$(argv_bytes "$agy_el")" -ge "$agy_lim" ]; then
+          printf '  ! %s: prompt plus plan is %s bytes, over the %s-byte argv limit agy can take; seat not run\n' \
+            "$name" "$(argv_bytes "$agy_el")" "$agy_lim" >"$STATUS_DIR/diag_$key"
+          echo fail >"$STATUS_DIR/$key"
+          return 0
+        fi
+        agy_before="$(git status --porcelain=v1 -uall 2>/dev/null)"
+        local agy_print="${timeout_s}s"
+        # run_reviewer reads timeout_s; the subshell gives it agy's budget plus the grace, here only.
+        out=$(
+          timeout_s=$((10#$timeout_s + AGY_GRACE))
+          run_reviewer agy --dangerously-skip-permissions --print-timeout "$agy_print" \
+            ${agy_model_args[@]+"${agy_model_args[@]}"} -p "$agy_el" </dev/null 2>"$errf"
+        )
+        rc=$?
+        agy_after="$(git status --porcelain=v1 -uall 2>/dev/null)"
+        if [ "$agy_before" != "$agy_after" ]; then
+          {
+            printf '  ! %s: the checkout changed during the review (agy has write access) — review discarded\n' "$name"
+            diff <(printf '%s\n' "$agy_before") <(printf '%s\n' "$agy_after") | sed -n 's/^[<>] /    │ /p' | head -n 20
+          } >"$STATUS_DIR/diag_$key"
+          echo fail >"$STATUS_DIR/$key"
+          return 0
+        fi
+        ;;
+      gemini)
         # Everything lives under STATUS_DIR (mktemp, 0700, cleaned on exit), normally in $TMPDIR and
         # outside any reviewed checkout. Two directories:
         #   ghome = GEMINI_CLI_HOME (holds the copied OAuth creds)
@@ -1672,10 +1738,10 @@ have found something serious, write it down before you go looking for the next t
   for r in "$@"; do
     r="$(printf '%s' "$r" | tr -d '[:space:]')"
     [ -z "$r" ] && continue
-    # In plan-review, `agy` and `gemini` are aliases of the `antigravity` seat: all three run the
-    # `gemini` CLI, so they must collapse to ONE name or a panel naming two of them would run the
-    # same reviewer twice and call it a quorum.
-    { [ "$r" = "agy" ] || [ "$r" = "gemini" ]; } && r=antigravity
+    # `agy` is an alias of the `antigravity` seat (both run the `agy` binary), so it must collapse to
+    # ONE name or a panel naming both would run the same reviewer twice and call it a quorum.
+    # `gemini` is NOT an alias any more: it is its own seat, the isolated `gemini` CLI.
+    [ "$r" = "agy" ] && r=antigravity
     # `grok45high` is the grok seat's OLD name (renamed 2026-09, when its effort stopped being a
     # hardcoded `high`). Collapsed here, before the de-dupe, so `grok,grok45high` runs grok once.
     # The warning is guarded by its own flag, not by that ordering: `grok45high,grok45high` passes
@@ -1746,7 +1812,7 @@ have found something serious, write it down before you go looking for the next t
     fi
   done
   if [ "$ran" = 0 ]; then
-    die "no supported reviewers ran. plan-review supports: claude, codex, cursor, glm, grok, antigravity (aliases agy, gemini), pi_glm, pi_grok — bare opencode is relay-only. Pass --reviewers with a supported agent."
+    die "no supported reviewers ran. plan-review supports: claude, codex, cursor, glm, grok, antigravity (alias agy), gemini, pi_glm, pi_grok — bare opencode is relay-only. Pass --reviewers with a supported agent."
   fi
   if [ "$failed" -gt 0 ]; then
     echo "✖ Plan review NOT clean: $failed/$ran reviewer(s) failed —$names. Re-run THIS ROUND. If the SAME reviewer fails a SECOND consecutive attempt, drop that one reviewer, proceed with the rest, and tell the human about the reduced panel before Gate 1 — do not keep retrying it." >&2

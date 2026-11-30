@@ -146,8 +146,13 @@ allowlist `--tools read,grep,find,ls`, so there is no shell and no write tool, a
 skills, prompt templates, themes, context files, the trust-gated project files (`--no-approve`), the saved
 session and the startup network calls all off. The effort must be one of `off minimal low medium high
 xhigh max`, and any other value stops the command: pi does not refuse a level it does not know, it runs
-at the level in your own pi settings. The seat needs `node` to read pi's json stream), and `antigravity` (aliases `agy`, `gemini`) via the
-`gemini` CLI. The gemini run is fail-closed: an isolated `GEMINI_CLI_HOME` **and** working dir with a
+at the level in your own pi settings. The seat needs `node` to read pi's json stream), `antigravity` (alias `agy`), and `gemini`.
+`antigravity` runs the `agy` binary as `relay` does — in the checkout, `--dangerously-skip-permissions`,
+`--print-timeout` set to the seat timeout, model from `MODEL_antigravity` — so Gemini Neon reviews plans
+on the same login as code. **agy has no read-only mode, so this seat can write.** It is the one
+exception to the read-only guarantee below: its dispatch line says so, and a seat that changes the
+checkout's `git status` fails with the change listed. A write outside the checkout is not detected.
+`gemini` runs the `gemini` CLI. The gemini run is fail-closed: an isolated `GEMINI_CLI_HOME` **and** working dir with a
 locked `.gemini/settings.json` that **allowlists only the read-only tools** via `tools.core`, names
 today's write tools in `tools.exclude` as defence-in-depth, disables hooks, and declares no MCP — so
 neither the user's real `~/.gemini` nor a reviewed checkout's `.gemini/` contributes any `mcpServers`,
@@ -159,8 +164,7 @@ the seat rather than trusting an unknown registry. Exact, not major.minor — a 
 tool as easily as a minor one. The version is probed inside the same isolation the review runs in. Model pinned to `gemini-3.1-pro-preview`; override
 with `SHIP_FEATURE_GEMINI_MODEL` or `MODEL_gemini` in the shared panel file. **Tradeoff:** because the
 run is fully isolated, gemini reviews the plan text only — it has no access to the checkout's files
-(deep codebase fact-checking is the PR cross-review's job). The `antigravity` name maps to the `gemini`
-CLI **here** but to `agy` in `relay` — only `gemini` has a read-only mode. Bare `opencode` is
+(deep codebase fact-checking is the PR cross-review's job). Bare `opencode` is
 relay-only and skipped with a warning. `grok45high` is the old name of the `grok` seat: it still runs
 `grok`, with a warning, and its old pins (`MODEL_grok45high`, `GROK45HIGH_REVIEW_MODEL`) are ignored.
 
@@ -172,7 +176,7 @@ pins — claude's, codex's and grok's, and the four pi pins (`PI_GLM_REVIEW_MODE
 `PI_GROK_REVIEW_MODEL`, `PI_GROK_REVIEW_EFFORT`) — are read from the shared file and the environment
 only — set in ship-feature's own config they are ignored, with a warning.
 
-Reviewers that run in the checkout — `claude`, `codex`, `cursor`, `glm`, `grok`, `pi_glm`, `pi_grok` — can read the
+Reviewers that run in the checkout — `claude`, `codex`, `cursor`, `glm`, `grok`, `pi_glm`, `pi_grok`, `antigravity` — can read the
 tree, so they check the plan against the code (a stale line number, a test the change would turn red).
 `glm` has three states, in this order: it runs in the checkout; it falls back to an isolated empty
 directory when the checkout carries its own opencode config (`opencode.json`, `opencode.jsonc`,
@@ -182,7 +186,7 @@ running against a tree it cannot vouch for. `grok` needs a working OS sandbox to
 where one cannot be applied (Linux without bubblewrap) it degrades to an isolated, text-only review and
 says so above its output.
 
-What "read-only" means here, precisely: each reviewer is pinned to its CLI's read-only mode and none of
+What "read-only" means here, precisely (`antigravity` excepted, see above): each reviewer is pinned to its CLI's read-only mode and none of
 them is given a way to write your checkout or post anywhere. It is not a sandbox escape proof. Except for
 `claude --safe-mode` and the pi seats, an in-checkout reviewer loads that checkout's own agent config (`CLAUDE.md`,
 `AGENTS.md`, `.cursor`, `.grok`) and whatever hooks or plugins it declares — the same trust you already
@@ -193,7 +197,7 @@ like any other file. Their tools are not confined to the checkout, though: `read
 `ls` reach any file your user can read, and what they read goes to the model provider (z.ai or xAI), as
 a file the codex seat reads goes to OpenAI — `--sandbox read-only` restricts writes, not reads. The review
 is printed to your terminal only; nothing posts it. The one seat that never reads the checkout is
-`antigravity`/`gemini`, which is fully isolated and sees the plan text only, so review a plan for a
+`gemini`, which is fully isolated and sees the plan text only, so review a plan for a
 repository you do not trust with that seat, or not at all.
 Exit `0` = every reviewer returned a review, `3` = a reviewer failed/timed out/returned empty/answered
 without a verdict (re-run — see the two-consecutive-failure rule below), `1` = usage error. The
