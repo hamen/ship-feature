@@ -14,7 +14,8 @@
 #                            what each code means for the workflow.
 #   ship-feature plan-review [<file>] [--reviewers a,b,c] [--sequential]
 #                            Step 2: fan an implementation PLAN (a file, stdin, or ./plan.md) out to a
-#                            panel of agents for a read-only review; prints each review. Defaults the
+#                            panel of agents for a read-only review (except `antigravity`, which has
+#                            write access: see its arm); prints each review. Defaults the
 #                            panel to SHIP_FEATURE_PLAN_REVIEWERS, then SHIP_FEATURE_REVIEWERS. The
 #                            panel runs in PARALLEL by default: reviewers are independent, and running
 #                            them one after another multiplies the per-reviewer timeout by the panel
@@ -234,12 +235,12 @@ load_config() {
       # The grok seat's old key. Recorded and DROPPED, like KIMI3_REVIEW_MODEL above: the seat is
       # `grok` now and takes MODEL_grok / EFFORT_grok from the shared panel config.
       GROK45HIGH_REVIEW_MODEL) sf_note_deprecated file:GROK45HIGH_REVIEW_MODEL ;;
-      # The claude, codex, grok, pi_glm and pi_grok pins are read from the SHARED panel config and
+      # The claude, codex, grok, pi_glm, pi_grok and antigravity pins are read from the SHARED panel config and
       # the environment only — never from this file. They are the relay's own names, one global file
       # is the point, and a third place is how they drifted in the first place. Recorded so the value
       # is reported rather than dropped in silence (this loop has no `*)` arm).
       CLAUDE_REVIEW_MODEL | CLAUDE_REVIEW_EFFORT | CODEX_REVIEW_MODEL | CODEX_REVIEW_EFFORT | GROK_REVIEW_MODEL | GROK_REVIEW_EFFORT | \
-        PI_GLM_REVIEW_MODEL | PI_GLM_REVIEW_EFFORT | PI_GROK_REVIEW_MODEL | PI_GROK_REVIEW_EFFORT)
+        PI_GLM_REVIEW_MODEL | PI_GLM_REVIEW_EFFORT | PI_GROK_REVIEW_MODEL | PI_GROK_REVIEW_EFFORT | AGY_REVIEW_MODEL)
         sf_note_deprecated "file:$key"
         ;;
       PR_RELAY_OPENCODE_MODEL) [ -n "${PR_RELAY_OPENCODE_MODEL:-}" ] || export PR_RELAY_OPENCODE_MODEL="$val" ;;
@@ -592,6 +593,60 @@ plan_tool_for() { case "$1" in
 # access), and `gemini` runs the isolated gemini CLI.
 plan_relay_only() { case "$1" in opencode) return 0 ;; *) return 1 ;; esac }
 
+# agy_tree_state <scratch file> — prints the facts the agy plan-review seat compares before and after
+# its run, one per line: HEAD and the branch it is on; every `git status` entry (tracked changes and
+# untracked files, -uall); a content hash of each of those paths that is a file (or the target of a
+# symlink), so an edit to a file that was ALREADY modified or untracked still changes the output; and
+# a hash of the repo's config and of each hook. rc 1, with nothing usable printed, when any of it
+# cannot be read — no repository, git missing, a refused safe.directory — so the caller fails closed
+# instead of comparing two empty strings.
+# Not compared, on purpose: ignored files (build output; hashing them is slow and they are not the
+# tree), and other refs and the stash, which every worktree of the repo shares, so a parallel agent
+# would fail this seat. A commit, a reset or a checkout moves HEAD; `git stash` of a change changes
+# the status; both are caught.
+# `--no-optional-locks`: no index refresh, so the check does not take .git/index.lock under the
+# other seats reading the same checkout.
+agy_tree_state() {
+  (
+    local top rec p h hooks cfg f
+    top="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ] || exit 1
+    cd "$top" || exit 1
+    git --no-optional-locks status --porcelain=v1 -z -uall >"$1" 2>/dev/null || exit 1
+    printf 'head %s\n' "$(git rev-parse --verify -q HEAD 2>/dev/null || echo unborn)"
+    printf 'branch %s\n' "$(git symbolic-ref -q HEAD 2>/dev/null || echo detached)"
+    local skip=0
+    while IFS= read -r -d '' rec; do
+      if [ "$skip" = 1 ]; then # the source path of a rename/copy entry
+        printf 'from %q\n' "$rec"
+        skip=0
+        continue
+      fi
+      case "$rec" in R* | C*) skip=1 ;; esac
+      p="${rec:3}"
+      printf 'status %q\n' "$rec"
+      if [ -L "$p" ]; then
+        printf 'link %q %q\n' "$p" "$(readlink "$p")"
+      elif [ -f "$p" ]; then
+        h="$(git hash-object --no-filters -- "$p" 2>/dev/null)" || exit 1
+        printf 'file %q %s\n' "$p" "$h"
+      fi
+    done <"$1"
+    cfg="$(git rev-parse --git-path config 2>/dev/null)" || exit 1
+    if [ -f "$cfg" ]; then
+      h="$(git hash-object --no-filters -- "$cfg" 2>/dev/null)" || exit 1
+      printf 'config %s\n' "$h"
+    fi
+    hooks="$(git rev-parse --git-path hooks 2>/dev/null)" || exit 1
+    if [ -d "$hooks" ]; then
+      while IFS= read -r f; do
+        [ -f "$f" ] || continue
+        h="$(git hash-object --no-filters -- "$f" 2>/dev/null)" || exit 1
+        printf 'hook %q %s\n' "${f##*/}" "$h"
+      done < <(find "$hooks" -maxdepth 1 -type f 2>/dev/null | LC_ALL=C sort)
+    fi
+  )
+}
+
 cmd_plan_review() {
   load_config
   # Parallel by default: the reviewers are independent, so sequencing them only serializes
@@ -705,7 +760,7 @@ cmd_plan_review() {
       # Not deprecated names — right names in the wrong file. These pins are read from the shared
       # panel config and the environment only (see load_config).
       file:CLAUDE_REVIEW_MODEL | file:CLAUDE_REVIEW_EFFORT | file:CODEX_REVIEW_MODEL | file:CODEX_REVIEW_EFFORT | file:GROK_REVIEW_MODEL | file:GROK_REVIEW_EFFORT | \
-        file:PI_GLM_REVIEW_MODEL | file:PI_GLM_REVIEW_EFFORT | file:PI_GROK_REVIEW_MODEL | file:PI_GROK_REVIEW_EFFORT)
+        file:PI_GLM_REVIEW_MODEL | file:PI_GLM_REVIEW_EFFORT | file:PI_GROK_REVIEW_MODEL | file:PI_GROK_REVIEW_EFFORT | file:AGY_REVIEW_MODEL)
         warn "${_dep#file:} is set in ship-feature's config and is IGNORED there. Set MODEL_<seat> / EFFORT_<seat> in the shared panel config (${PR_RELAY_CONFIG:-~/.config/pr-review-relay/config}), or export ${_dep#file:} in the environment."
         ;;
       # A recorded token with no arm above would be recorded and never reported — silence, which is
@@ -1408,26 +1463,42 @@ have found something serious, write it down before you go looking for the next t
         # has no read-only mode: `--mode plan -p` writes nothing but returns no review, and the only
         # headless mode is --dangerously-skip-permissions, which can write files and run commands.
         # Ivan chose this on 2026-11-29 over a bwrap box (tested, and kept as a follow-up for both
-        # panels). The dispatch line says so on every run. What is kept: the checkout's git status is
-        # compared before and after, and a seat that changed it fails, so a write in the tree is
-        # loud. A write outside the tree is not detected.
+        # panels). The dispatch line says so on every run. What is kept: agy_tree_state (HEAD, the
+        # branch, git status, a hash of each changed or untracked file, the repo config and hooks)
+        # is taken before and after, and a seat that changed it fails with the changes listed. If
+        # the state cannot be read, the seat fails before agy starts (or, after, the review is
+        # discarded): no comparison of two empty strings. NOT detected: a write to an ignored file,
+        # to another ref or the stash, or outside the checkout. A detected change is reported, NOT
+        # reverted — undoing it could destroy the user's own work in the same tree.
         #
         # The prompt and the plan go in ONE argv element (agy reads no stdin), so the relay's size
-        # guard (relay/lib-argv.sh) refuses an over-long one before exec fails with E2BIG.
+        # guard (relay/lib-argv.sh) refuses an over-long one before exec fails with E2BIG; an
+        # unusable PR_RELAY_ARGV_MAX_BYTES fails the seat, never skips the guard.
         # agy enforces its own --print-timeout (default 5m) on top of ours: it gets our budget, and
         # the outer timeout gets AGY_GRACE more, so agy reaches its limit first and says so.
-        local agy_el agy_lim agy_before agy_after
+        local agy_el agy_lim agy_bytes agy_st="$STATUS_DIR/agy_status_$key"
         local -a agy_model_args=()
         [ -n "${AGY_REVIEW_MODEL:-}" ] && agy_model_args=(--model "$AGY_REVIEW_MODEL")
         agy_el="$(printf '%s\n\n--- PLAN ---\n~~~~plan\n%s\n~~~~\n--- END PLAN ---\n' "$PROMPT" "$plan")"
-        agy_lim="$(argv_limit)"
-        if [ "$(argv_bytes "$agy_el")" -ge "$agy_lim" ]; then
-          printf '  ! %s: prompt plus plan is %s bytes, over the %s-byte argv limit agy can take; seat not run\n' \
-            "$name" "$(argv_bytes "$agy_el")" "$agy_lim" >"$STATUS_DIR/diag_$key"
+        if ! agy_lim="$(argv_limit)"; then
+          printf '  ! %s: invalid PR_RELAY_ARGV_MAX_BYTES: %s (want 1-%s; tests only); seat not run\n' \
+            "$name" "'${PR_RELAY_ARGV_MAX_BYTES:-}'" "$ARG_STRLEN_KERNEL" >"$STATUS_DIR/diag_$key"
           echo fail >"$STATUS_DIR/$key"
           return 0
         fi
-        agy_before="$(git status --porcelain=v1 -uall 2>/dev/null)"
+        agy_bytes="$(argv_bytes "$agy_el")"
+        if ! argv_fits "$agy_bytes"; then
+          printf '  ! %s: prompt plus plan is %s bytes, over the %s-byte argv limit agy can take (counting the terminating NUL); seat not run\n' \
+            "$name" "$agy_bytes" "$agy_lim" >"$STATUS_DIR/diag_$key"
+          echo fail >"$STATUS_DIR/$key"
+          return 0
+        fi
+        if ! agy_tree_state "$agy_st" >"$STATUS_DIR/agy_before_$key"; then
+          printf '  ! %s: cannot read the git state of %s (agy has write access, so it runs only in a git checkout whose changes can be checked); seat not run\n' \
+            "$name" "$PWD" >"$STATUS_DIR/diag_$key"
+          echo fail >"$STATUS_DIR/$key"
+          return 0
+        fi
         local agy_print="${timeout_s}s"
         # run_reviewer reads timeout_s; the subshell gives it agy's budget plus the grace, here only.
         out=$(
@@ -1436,11 +1507,18 @@ have found something serious, write it down before you go looking for the next t
             ${agy_model_args[@]+"${agy_model_args[@]}"} -p "$agy_el" </dev/null 2>"$errf"
         )
         rc=$?
-        agy_after="$(git status --porcelain=v1 -uall 2>/dev/null)"
-        if [ "$agy_before" != "$agy_after" ]; then
+        if ! agy_tree_state "$agy_st" >"$STATUS_DIR/agy_after_$key"; then
+          printf '  ! %s: cannot read the git state of %s after the review, so a write by agy cannot be ruled out — review discarded\n' \
+            "$name" "$PWD" >"$STATUS_DIR/diag_$key"
+          echo fail >"$STATUS_DIR/$key"
+          return 0
+        fi
+        if ! cmp -s "$STATUS_DIR/agy_before_$key" "$STATUS_DIR/agy_after_$key"; then
           {
-            printf '  ! %s: the checkout changed during the review (agy has write access) — review discarded\n' "$name"
-            diff <(printf '%s\n' "$agy_before") <(printf '%s\n' "$agy_after") | sed -n 's/^[<>] /    │ /p' | head -n 20
+            printf '  ! %s: the checkout changed during the review (agy has write access) — review discarded.\n' "$name"
+            printf '    The changes are still in the checkout: check them (git status, git log) and clean up before you re-run.\n'
+            { diff "$STATUS_DIR/agy_before_$key" "$STATUS_DIR/agy_after_$key" || true; } |
+              sed -n 's/^[<>] /    │ /p' | head -n 20
           } >"$STATUS_DIR/diag_$key"
           echo fail >"$STATUS_DIR/$key"
           return 0

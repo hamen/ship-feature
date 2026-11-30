@@ -150,8 +150,13 @@ at the level in your own pi settings. The seat needs `node` to read pi's json st
 `antigravity` runs the `agy` binary as `relay` does — in the checkout, `--dangerously-skip-permissions`,
 `--print-timeout` set to the seat timeout, model from `MODEL_antigravity` — so Gemini Neon reviews plans
 on the same login as code. **agy has no read-only mode, so this seat can write.** It is the one
-exception to the read-only guarantee below: its dispatch line says so, and a seat that changes the
-checkout's `git status` fails with the change listed. A write outside the checkout is not detected.
+exception to the read-only guarantee below: its dispatch line says so, and the seat compares HEAD,
+the branch, `git status`, a content hash of each changed or untracked file, and the repo's config and
+hooks before and after the run. A change fails the seat with the change listed; it is not reverted,
+so check the tree before you re-run. If that state cannot be read (not a git checkout, a git error),
+the seat does not start. Not detected: a write to an ignored file, to another ref or the stash, or
+outside the checkout. The plan goes to agy on its command line, so other local users can read it in
+the process list while the seat runs.
 `gemini` runs the `gemini` CLI. The gemini run is fail-closed: an isolated `GEMINI_CLI_HOME` **and** working dir with a
 locked `.gemini/settings.json` that **allowlists only the read-only tools** via `tools.core`, names
 today's write tools in `tools.exclude` as defence-in-depth, disables hooks, and declares no MCP — so
@@ -171,9 +176,9 @@ relay-only and skipped with a warning. `grok45high` is the old name of the `grok
 `claude` and `codex` take their pins from the same place: `MODEL_claude` / `EFFORT_claude` and
 `MODEL_codex` / `EFFORT_codex` in the shared panel file, or `$CLAUDE_REVIEW_MODEL`,
 `$CLAUDE_REVIEW_EFFORT`, `$CODEX_REVIEW_MODEL`, `$CODEX_REVIEW_EFFORT` in the environment (which
-wins). Unpinned, they get no extra argument and run whatever their CLI is configured for. These ten
-pins — claude's, codex's and grok's, and the four pi pins (`PI_GLM_REVIEW_MODEL`, `PI_GLM_REVIEW_EFFORT`,
-`PI_GROK_REVIEW_MODEL`, `PI_GROK_REVIEW_EFFORT`) — are read from the shared file and the environment
+wins). Unpinned, they get no extra argument and run whatever their CLI is configured for. These eleven
+pins — claude's, codex's and grok's, the four pi pins (`PI_GLM_REVIEW_MODEL`, `PI_GLM_REVIEW_EFFORT`,
+`PI_GROK_REVIEW_MODEL`, `PI_GROK_REVIEW_EFFORT`) and `AGY_REVIEW_MODEL` — are read from the shared file and the environment
 only — set in ship-feature's own config they are ignored, with a warning.
 
 Reviewers that run in the checkout — `claude`, `codex`, `cursor`, `glm`, `grok`, `pi_glm`, `pi_grok`, `antigravity` — can read the

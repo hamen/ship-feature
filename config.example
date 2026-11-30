@@ -31,10 +31,11 @@ SHIP_FEATURE_EXCLUDE_MARKER=.claude/
 # SHIP_FEATURE_REVIEWERS=claude,codex,cursor
 
 # Optional: a DIFFERENT (usually smaller) default panel for `ship-feature plan-review` — the cheap
-# read-only plan gate often wants fewer reviewers than the full PR cross-review. Falls back to
+# plan gate (read-only, except the antigravity seat below) often wants fewer reviewers than the full PR cross-review. Falls back to
 # SHIP_FEATURE_REVIEWERS when unset. Override per-run with `--reviewers`.
 # `antigravity` (alias: agy) runs the `agy` binary, as in `relay`, pinned by MODEL_antigravity. agy has
-# no read-only mode, so this one seat CAN WRITE; a seat that changes the checkout's git status fails.
+# no read-only mode, so this one seat CAN WRITE; a seat that changes the checkout (HEAD, git status,
+# file contents, config, hooks) fails, and it runs only in a git checkout.
 # `gemini` is a separate, read-only seat: the isolated `gemini` CLI, which sees the plan text only.
 # SHIP_FEATURE_PLAN_REVIEWERS=claude,codex,antigravity
 # Same rule as the quorum above: set the plan panel HERE or as PLAN_REVIEWERS in

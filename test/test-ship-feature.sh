@@ -132,7 +132,7 @@ export PR_RELAY_CONFIG=/dev/null
 # come from the shared config. They are knobs people really do export, and an exported one would
 # satisfy the "no config at all -> the built-in default" assertion below: green on this machine,
 # red in CI, for a reason the assertion never mentions.
-unset SHIP_FEATURE_WORKTREE_ROOT SHIP_FEATURE_EXCLUDE_MARKER SHIP_FEATURE_DENYLIST SHIP_FEATURE_REVIEWERS SHIP_FEATURE_PLAN_REVIEWERS CURSOR_REVIEW_MODEL GLM_REVIEW_MODEL KIMI3_REVIEW_MODEL GROK45HIGH_REVIEW_MODEL CLAUDE_REVIEW_MODEL CLAUDE_REVIEW_EFFORT CODEX_REVIEW_MODEL CODEX_REVIEW_EFFORT GROK_REVIEW_MODEL GROK_REVIEW_EFFORT PI_GLM_REVIEW_MODEL PI_GLM_REVIEW_EFFORT PI_GROK_REVIEW_MODEL PI_GROK_REVIEW_EFFORT PR_RELAY_OPENCODE_MODEL SHIP_FEATURE_PLAN_TIMEOUT PR_RELAY_AGENT_TIMEOUT SHIP_FEATURE_GEMINI_MODEL SHIP_FEATURE_GEMINI_TESTED_VERSIONS GLM_REVIEW_CONFIG_DIR GLM_REVIEW_AGENT GLM_REVIEW_PROMPT_EXTRA
+unset SHIP_FEATURE_WORKTREE_ROOT SHIP_FEATURE_EXCLUDE_MARKER SHIP_FEATURE_DENYLIST SHIP_FEATURE_REVIEWERS SHIP_FEATURE_PLAN_REVIEWERS CURSOR_REVIEW_MODEL GLM_REVIEW_MODEL KIMI3_REVIEW_MODEL GROK45HIGH_REVIEW_MODEL CLAUDE_REVIEW_MODEL CLAUDE_REVIEW_EFFORT CODEX_REVIEW_MODEL CODEX_REVIEW_EFFORT GROK_REVIEW_MODEL GROK_REVIEW_EFFORT PI_GLM_REVIEW_MODEL PI_GLM_REVIEW_EFFORT PI_GROK_REVIEW_MODEL PI_GROK_REVIEW_EFFORT PR_RELAY_OPENCODE_MODEL SHIP_FEATURE_PLAN_TIMEOUT PR_RELAY_AGENT_TIMEOUT SHIP_FEATURE_GEMINI_MODEL SHIP_FEATURE_GEMINI_TESTED_VERSIONS GLM_REVIEW_CONFIG_DIR GLM_REVIEW_AGENT GLM_REVIEW_PROMPT_EXTRA AGY_REVIEW_MODEL PR_RELAY_ARGV_MAX_BYTES
 # The gemini seat picks its auth method from the environment, and anyone who actually uses gemini
 # has one of these exported — a working machine is the normal case, not the exotic one. Leave them
 # in place and the seat takes the API-key path on this developer's box and the OAuth path in CI,
@@ -865,11 +865,13 @@ exit 0
 GEMINISTUB
 chmod +x "$PBIN/gemini"
 # antigravity reviewer (the `agy` binary). Logs its argv one element per line, reads no stdin, and
-# with STUB_AGY_WRITE set creates that file in its CWD, as an agy with write access could.
+# with STUB_AGY_WRITE set creates that file in its CWD, as an agy with write access could;
+# STUB_AGY_SH runs a shell snippet in its CWD (an edit, a commit, a config change).
 cat >"$PBIN/agy" <<'AGYSTUB'
 #!/usr/bin/env bash
 [ -z "${AGY_ARGV_LOG:-}" ] || printf '%s\n' "$@" >"$AGY_ARGV_LOG"
 [ -z "${STUB_AGY_WRITE:-}" ] || : >"$STUB_AGY_WRITE"
+[ -z "${STUB_AGY_SH:-}" ] || bash -c "$STUB_AGY_SH"
 echo "REVIEW-agy argc=$#"
 echo "Looks good."
 exit "${STUB_AGY_RC:-0}"
@@ -3214,13 +3216,77 @@ err=$(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" STUB_AGY_WRITE="$AGY
   bash "$CLI" plan-review --reviewers agy 2>&1 >"$WORK/agy.out")
 check "an agy seat that writes the checkout fails (3)" "$?" 3
 check "a writing agy seat's review is discarded" "$(grep -c 'REVIEW-agy' "$WORK/agy.out")" 0
-check "a writing agy seat names the change" "$(printf '%s' "$err" | grep -c 'agy-wrote-this')" 1
+check "a writing agy seat names the change" "$(printf '%s' "$err" | grep -c '│ status .*agy-wrote-this')" 1
 check "a writing agy seat says the checkout changed" "$(printf '%s' "$err" | grep -c 'the checkout changed during the review')" 1
 rm -f "$AGYREPO/agy-wrote-this"
 
+# The write check sees more than path/state pairs. Each case leaves `git status` identical before and
+# after, so a porcelain-only check would keep the review. Control first: a tree that is already dirty
+# and that agy does not touch passes, so the failures below are about agy's change, not the dirt.
+agy_sh() { # $1 = setup in the repo, $2 = what agy does; prints "<rc> <REVIEW-agy count>", then resets.
+  (cd "$AGYREPO" && bash -c "$1")
+  local e r
+  e=$(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" STUB_AGY_SH="$2" \
+    bash "$CLI" plan-review --reviewers agy 2>&1 >"$WORK/agy.out")
+  r=$?
+  printf '%s\n' "$e" >"$WORK/agy.err"
+  printf '%s %s' "$r" "$(grep -c 'REVIEW-agy' "$WORK/agy.out")"
+  git -C "$AGYREPO" -c user.name=t -c user.email=t@t reset -q --hard "$AGY_BASE" 2>/dev/null
+  git -C "$AGYREPO" clean -qfdx
+  git -C "$AGYREPO" config --unset agytest.key 2>/dev/null
+  return 0
+}
+AGY_BASE="$(git -C "$AGYREPO" rev-parse HEAD)"
+check "control: a dirty tree agy does not touch keeps the review" \
+  "$(agy_sh 'echo one >tracked; echo u >untracked.txt' ':')" "0 1"
+check "agy editing an already-modified file fails the seat" \
+  "$(agy_sh 'echo one >tracked' 'echo two >tracked')" "3 0"
+check "agy overwriting an existing untracked file fails the seat" \
+  "$(agy_sh 'echo u >untracked.txt' 'echo v >untracked.txt')" "3 0"
+check "agy committing on a clean tree fails the seat" \
+  "$(agy_sh ':' 'echo c >tracked && git add tracked && git -c user.name=a -c user.email=a@a commit -qm agy')" "3 0"
+check "a committing agy seat names HEAD in the change" "$(grep -c '│ head ' "$WORK/agy.err")" 2
+check "a discarded agy review says the changes stay in the checkout" "$(grep -c 'The changes are still in the checkout' "$WORK/agy.err")" 1
+check "agy changing the repo config fails the seat" \
+  "$(agy_sh ':' 'git config agytest.key 1')" "3 0"
+
+# Not a git checkout: the write check cannot run, so agy never starts.
+mkdir -p "$WORK/agynogit"
+rm -f "$agy_log"
+err=$(cd "$WORK/agynogit" && printf 'plan\n' | PATH="$PBIN:$PATH" AGY_ARGV_LOG="$agy_log" GIT_CEILING_DIRECTORIES="$WORK" \
+  bash "$CLI" plan-review --reviewers agy 2>&1 >/dev/null)
+check "the agy seat outside a git checkout fails (3)" "$?" 3
+check "the agy seat outside a git checkout never starts agy" "$([ -e "$agy_log" ] && echo started || echo not)" not
+check "the agy seat outside a git checkout says why" "$(printf '%s' "$err" | grep -c 'cannot read the git state')" 1
+
+# An unusable argv-limit override fails the seat; it never skips the guard.
+rm -f "$agy_log"
+err=$(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" AGY_ARGV_LOG="$agy_log" PR_RELAY_ARGV_MAX_BYTES=abc \
+  bash "$CLI" plan-review --reviewers agy 2>&1 >/dev/null)
+check "an invalid PR_RELAY_ARGV_MAX_BYTES fails the agy seat (3)" "$?" 3
+check "an invalid PR_RELAY_ARGV_MAX_BYTES never starts agy" "$([ -e "$agy_log" ] && echo started || echo not)" not
+check "an invalid PR_RELAY_ARGV_MAX_BYTES is named" "$(printf '%s' "$err" | grep -c "invalid PR_RELAY_ARGV_MAX_BYTES: 'abc'")" 1
+
+# The environment pin outranks MODEL_antigravity, and is checked the same way.
+rm -f "$agy_log"
+(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" AGY_ARGV_LOG="$agy_log" PR_RELAY_CONFIG="$CFGDIR/sharedagy" \
+  AGY_REVIEW_MODEL=env-neon bash "$CLI" plan-review --reviewers agy >/dev/null 2>&1)
+check "AGY_REVIEW_MODEL in the environment outranks MODEL_antigravity" "$(grep -A1 -x -- '--model' "$agy_log" | tail -n 1)" env-neon
+(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" AGY_REVIEW_MODEL=-x bash "$CLI" plan-review --reviewers agy >/dev/null 2>&1)
+check "an AGY_REVIEW_MODEL starting with '-' stops the command (1)" "$?" 1
+
+# AGY_REVIEW_MODEL in ship-feature's own config is ignored, with a warning (like the other relay pins).
+printf 'AGY_REVIEW_MODEL=from-sf-file\n' >"$CFGDIR/sfagy"
+rm -f "$agy_log"
+err=$(cd "$AGYREPO" && printf 'plan\n' | PATH="$PBIN:$PATH" AGY_ARGV_LOG="$agy_log" SHIP_FEATURE_CONFIG="$CFGDIR/sfagy" \
+  bash "$CLI" plan-review --reviewers agy 2>&1 >/dev/null)
+check "AGY_REVIEW_MODEL in ship-feature's config is not passed to agy" "$(grep -cx -- '--model' "$agy_log")" 0
+check "AGY_REVIEW_MODEL in ship-feature's config is warned about" \
+  "$(printf '%s' "$err" | grep -c "AGY_REVIEW_MODEL is set in ship-feature's config and is IGNORED")" 1
+
 # agy missing from PATH → hard quorum failure, as for every named seat.
 mkdir -p "$WORK/pbin-noagy"
-for t in bash env mkdir mktemp rm cat sed tail tr pgrep timeout grep git wc head diff; do
+for t in bash env mkdir mktemp rm cat sed tail tr pgrep timeout grep git wc head diff cmp find sort readlink; do
   p=$(command -v "$t" 2>/dev/null) && ln -sf "$p" "$WORK/pbin-noagy/$t"
 done
 cp "$PBIN/codex" "$WORK/pbin-noagy/codex"
@@ -5213,7 +5279,7 @@ echo "PASS=$PASS FAIL=$FAIL"
 # Hard-coded, deliberately NOT overridable from the environment. An ambient SF_EXPECTED_PASS would
 # let the very thing this suite now guarantees — that its result does not depend on the environment
 # it is run in — be switched off from outside, and would hide a removed test.
-EXPECTED=617
+EXPECTED=634
 if [ "$PASS" != "$EXPECTED" ]; then
   echo "  ! expected PASS=$EXPECTED, got $PASS — a test was added or silently dropped" >&2
   exit 1

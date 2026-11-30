@@ -244,8 +244,10 @@ there.
   `WORKFLOW.md` §2),
   `antigravity` (alias `agy`), which runs the `agy` binary as `relay` does, in the checkout, with
   `--dangerously-skip-permissions` and the `MODEL_antigravity` pin. **agy has no read-only mode, so this
-  one seat can write**: its dispatch line says so, and a seat that changes the checkout's `git status`
-  fails (a write outside the checkout is not detected). The prompt and plan go in one argv element,
+  one seat can write**: its dispatch line says so, and a seat that changes the checkout (HEAD, `git
+  status`, the content of a changed or untracked file, the repo config or hooks) fails; a checkout
+  whose git state cannot be read does not run it. Ignored files, other refs and writes outside the
+  checkout are not checked. The prompt and plan go in one argv element,
   refused before start when over the relay's argv limit,
   and `gemini` via the `gemini` CLI, run **fail-closed**: an isolated
   `GEMINI_CLI_HOME` and working dir with a locked `.gemini/settings.json` that allowlists only the
