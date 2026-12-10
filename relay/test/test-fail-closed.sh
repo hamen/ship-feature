@@ -3071,9 +3071,9 @@ pir_ok "a failed review is still recorded in the ledger" $?
 PI_USAGE_LOG="$PIR/blocker/sub/usage.jsonl" pi_read "$PIR/s1u"
 [ "$PIR_RC" = 0 ] && [ "$PIR_OUT" = "Looks good." ] && [ -z "$PIR_ERR" ]
 pir_ok "a ledger that cannot be written changes nothing (exit, review, stderr)" $?
-mkdir -p "$PIR/home"
-env -u PI_USAGE_LOG HOME="$PIR/home" XDG_STATE_HOME="$PIR/home/state" node -e "$PI_JS" <"$PIR/s1u" >/dev/null 2>&1
-[ -z "$(find "$PIR/home" -type f)" ]
+mkdir -p "$PIR/fakehome"
+env -u PI_USAGE_LOG HOME="$PIR/fakehome" XDG_STATE_HOME="$PIR/fakehome/st" node -e "$PI_JS" <"$PIR/s1u" >/dev/null 2>&1
+[ -z "$(find "$PIR/fakehome" -type f)" ]
 pir_ok "the reader alone, PI_USAGE_LOG unset → writes nothing (the path comes from the caller)" $?
 [ "$(stat -c %a "$PIR/usage.jsonl")" = 600 ]
 pir_ok "the ledger file is private (0600)" $?
