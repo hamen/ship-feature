@@ -123,6 +123,8 @@ export SHIP_FEATURE_CONFIG=/dev/null
 # suite must not see the developer's real one — its MODEL_* keys would satisfy the
 # default-pin assertions and the tests would pass on this machine only.
 export PR_RELAY_CONFIG=/dev/null
+# The pi seats' token ledger must not get fake reviews: empty = off.
+export PI_USAGE_LOG=
 # The model pins are not SHIP_FEATURE_* keys (the names are shared with pr-review-relay), so they
 # would not be caught by the namespace above — but they are knobs people really do export once
 # ship-feature/pr-review-relay are in use, and an exported value would quietly satisfy the

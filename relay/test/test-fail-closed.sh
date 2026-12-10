@@ -40,6 +40,9 @@ make_node() {
 # with the change being pushed. Point every suite at a path that does not exist; the cases that
 # WANT a config set PR_RELAY_CONFIG themselves, per invocation.
 export PR_RELAY_CONFIG="$WORK/no-such-panel-config"
+# The pi seats' token ledger defaults to the developer's real ~/.local/state/llm-usage/pi.jsonl:
+# fake reviews must never land there. Empty = off; the ledger cases set their own path.
+export PI_USAGE_LOG=
 
 [ -n "$WORK" ] && [ -d "$WORK" ] || {
   echo "no temp dir" >&2
@@ -3049,6 +3052,41 @@ printf '%s\n' '{"type":"session","version":3}' "$PIR_USER" \
 pi_read "$PIR/s1"
 [ "$PIR_RC" = 0 ] && [ "$PIR_OUT" = "Looks good." ] && [ -z "$PIR_ERR" ]
 pir_ok "stop + text → the text, exit 0, nothing on stderr" $?
+# The token ledger: usage summed over every assistant message, one line of numbers, no text.
+printf '%s\n' "$PIR_USER" \
+  '{"type":"message_end","message":{"role":"assistant","model":"glm-x","stopReason":"toolUse","content":[{"type":"text","text":"SECRET-DIFF"}],"usage":{"input":100,"output":10,"cacheRead":1000,"cacheWrite":5,"reasoning":4,"totalTokens":1115,"cost":{"total":0.25}}}}' \
+  '{"type":"message_end","message":{"role":"assistant","model":"glm-x","stopReason":"stop","content":[{"type":"text","text":"Looks good."}],"usage":{"input":20,"output":7,"cacheRead":2000,"cacheWrite":0,"reasoning":3,"totalTokens":2027,"cost":{"total":0.5}}}}' >"$PIR/s1u"
+PI_USAGE_LOG="$PIR/usage.jsonl" PI_USAGE_REPO=/r PI_USAGE_SEAT=pi_glm pi_read "$PIR/s1u"
+[ "$PIR_RC" = 0 ] && [ "$PIR_OUT" = "Looks good." ] && [ -z "$PIR_ERR" ] && [ "$(wc -l <"$PIR/usage.jsonl" | tr -d ' ')" = 1 ] &&
+  node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
+    process.exit(l.repo==="/r"&&l.seat==="pi_glm"&&l.model==="glm-x"&&l.messages===2&&l.input===120&&l.output===17&&
+      l.cacheRead===3000&&l.cacheWrite===5&&l.reasoning===7&&l.totalTokens===3142&&l.cost===0.75&&typeof l.ts==="string"?0:1)' "$PIR/usage.jsonl" &&
+  ! grep -qF 'SECRET-DIFF' "$PIR/usage.jsonl"
+pir_ok "PI_USAGE_LOG → one line with usage summed over both messages, and no message text" $?
+printf '%s\n' "$PIR_USER" '{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[{"type":"text","text":"half a revi"}],"usage":{"output":32000}}}' >"$PIR/s2u"
+PI_USAGE_LOG="$PIR/usage.jsonl" pi_read "$PIR/s2u"
+[ "$PIR_RC" = 3 ] && [ "$(wc -l <"$PIR/usage.jsonl" | tr -d ' ')" = 2 ]
+pir_ok "a failed review is still recorded in the ledger" $?
+: >"$PIR/blocker"
+PI_USAGE_LOG="$PIR/blocker/sub/usage.jsonl" pi_read "$PIR/s1u"
+[ "$PIR_RC" = 0 ] && [ "$PIR_OUT" = "Looks good." ] && [ -z "$PIR_ERR" ]
+pir_ok "a ledger that cannot be written changes nothing (exit, review, stderr)" $?
+mkdir -p "$PIR/fakehome"
+env -u PI_USAGE_LOG HOME="$PIR/fakehome" XDG_STATE_HOME="$PIR/fakehome/st" node -e "$PI_JS" <"$PIR/s1u" >/dev/null 2>&1
+[ -z "$(find "$PIR/fakehome" -type f)" ]
+pir_ok "the reader alone, PI_USAGE_LOG unset → writes nothing (the path comes from the caller)" $?
+[ "$(stat -c %a "$PIR/usage.jsonl")" = 600 ]
+pir_ok "the ledger file is private (0600)" $?
+# pi_usage_log_path: where the callers point the ledger.
+_ulp() { env -u PI_USAGE_LOG -u XDG_STATE_HOME -u HOME "$@" bash -uc '. "$1/lib-pi.sh"; cd /tmp && pi_usage_log_path' _ "$HERE/.."; }
+[ "$(_ulp)" = "" ]
+pir_ok "no PI_USAGE_LOG, XDG_STATE_HOME or HOME → ledger off, no unbound-variable abort under set -u" $?
+[ "$(_ulp HOME=/h)" = /h/.local/state/llm-usage/pi.jsonl ] && [ "$(_ulp HOME=/h XDG_STATE_HOME=/x)" = /x/llm-usage/pi.jsonl ]
+pir_ok "default path: \$XDG_STATE_HOME, else \$HOME/.local/state" $?
+[ "$(_ulp HOME=/h PI_USAGE_LOG=)" = "" ] && [ "$(_ulp HOME=/h PI_USAGE_LOG=/l/u.jsonl)" = /l/u.jsonl ]
+pir_ok "PI_USAGE_LOG wins: empty turns the ledger off, a path is kept" $?
+[ "$(_ulp PI_USAGE_LOG=rel/u.jsonl)" = /tmp/rel/u.jsonl ]
+pir_ok "a relative PI_USAGE_LOG is made absolute against the caller's folder" $?
 printf '%s\n' "$PIR_USER" '{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[{"type":"text","text":"half a revi"}],"usage":{"output":32000}}}' >"$PIR/s2"
 pi_read "$PIR/s2"
 [ "$PIR_RC" = 3 ] && [ -z "$PIR_OUT" ] && [ "$PIR_ERR" = "pi: no usable review (stopReason=length, output tokens=32000, text chars=11)" ]
@@ -3117,7 +3155,7 @@ cat >"$PID/bin/pi" <<'STUB'
 [ -n "${PID_NODE_LOG:-}" ] && command -v node > "$PID_NODE_LOG"
 cat > /dev/null
 case "${PID_MODE:-ok}" in
-  ok)  echo '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"direct review"}]}}' ;;
+  ok)  echo '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"direct review"}],"usage":{"input":3,"output":4}}}' ;;
   124) exit 124 ;;
 esac
 exit 0
@@ -3138,6 +3176,18 @@ pid_run() { # env assignments... → PID_RC, PID_OUT, PID_ERR
 pid_run PID_MODE=ok
 [ "$PID_RC" = 0 ] && [ "$PID_OUT" = "direct review" ]
 pir_ok "pi_review under set -u: a review → rc 0, the text" $?
+# The ledger through pi_review: a relative path lands in the caller's folder (not the throwaway
+# checkout pi_review cd's into), with repo = the caller's folder and seat = the seat name.
+mkdir -p "$PID/caller"
+(cd "$PID/caller" && pid_run PID_MODE=ok PI_USAGE_LOG=led.jsonl && [ "$PID_RC" = 0 ])
+[ "$(wc -l <"$PID/caller/led.jsonl" 2>/dev/null | tr -d ' ')" = 1 ] &&
+  node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
+    process.exit(l.repo===process.argv[2]&&l.seat==="pi_glm"&&l.input===3&&l.output===4&&l.model!==""?0:1)' \
+    "$PID/caller/led.jsonl" "$PID/caller"
+pir_ok "pi_review: a relative PI_USAGE_LOG lands in the caller's folder, with repo, seat, model and usage" $?
+(cd "$PID/caller" && rm -f led.jsonl && pid_run PID_MODE=ok && [ "$PID_RC" = 0 ])
+[ ! -e "$PID/caller/led.jsonl" ] && [ -z "$(find "$PID" -name 'pi.jsonl')" ]
+pir_ok "pi_review with PI_USAGE_LOG= (the suite's setting) writes no ledger anywhere" $?
 pid_run PID_MODE=124
 [ "$PID_RC" = 124 ]
 pir_ok "pi_review under set -u: pi's 124 wins over the reader's 3 (got $PID_RC)" $?
