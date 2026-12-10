@@ -1740,7 +1740,7 @@ have found something serious, write it down before you go looking for the next t
                 --tools read,grep,find,ls \
                 --no-extensions --no-mcp --no-skills --no-prompt-templates --no-themes \
                 --no-context-files --no-approve --no-session --offline 2>>"$errf" |
-              PI_USAGE_LOG="${PI_USAGE_LOG-${XDG_STATE_HOME:-$HOME/.local/state}/llm-usage/pi.jsonl}" \
+              PI_USAGE_LOG="$(pi_usage_log_path)" \
                 PI_USAGE_REPO="$PWD" PI_USAGE_SEAT="$name" PI_USAGE_MODEL="$pi_model" \
                 "$PI_NODE" -e "$PI_FINAL_TEXT_JS" 2>>"$errf"
             _ps=("${PIPESTATUS[@]}")

@@ -204,9 +204,25 @@ pi_resolve_node() {
 # Token ledger: when PI_USAGE_LOG names a file, the reader also adds up usage over EVERY assistant
 # message_end (an agentic run has many) and appends ONE json line to that file: ts, repo, seat,
 # model and the token sums. Numbers only — never the prompt, the diff or the answer, which is why
-# --no-session stays on. The callers set PI_USAGE_LOG to $XDG_STATE_HOME/llm-usage/pi.jsonl unless
-# it is already set; PI_USAGE_LOG= (empty) turns the ledger off. A ledger write that fails is
+# --no-session stays on. The callers pass PI_USAGE_LOG="$(pi_usage_log_path)"; PI_USAGE_LOG= (empty)
+# turns the ledger off. "messages" counts the assistant messages that carry usage. A ledger write that fails is
 # ignored: it never changes the review, the stderr line or the exit code.
+# pi_usage_log_path → the ledger file as an absolute path, or "" (ledger off). PI_USAGE_LOG wins
+# when it is set at all (empty = off); else $XDG_STATE_HOME, else $HOME/.local/state. With neither
+# (cron, a bare container) the ledger is off: under set -u a bare $HOME would abort the seat. A
+# relative path is made absolute here, before pi_review's cd into a throwaway checkout.
+pi_usage_log_path() {
+  local p=""
+  if [ -n "${PI_USAGE_LOG+set}" ]; then
+    p="$PI_USAGE_LOG"
+  elif [ -n "${XDG_STATE_HOME:-}" ]; then
+    p="$XDG_STATE_HOME/llm-usage/pi.jsonl"
+  elif [ -n "${HOME:-}" ]; then
+    p="$HOME/.local/state/llm-usage/pi.jsonl"
+  fi
+  case "$p" in "" | /*) ;; *) p="$PWD/$p" ;; esac
+  printf '%s' "$p"
+}
 IFS= read -r -d '' PI_FINAL_TEXT_JS <<'JS' || true
 const rl = require("readline").createInterface({ input: process.stdin, crlfDelay: Infinity });
 let last = null;
@@ -233,11 +249,11 @@ function ledger() {
   if (!f || sum.messages === 0) return;
   try {
     const fs = require("fs");
-    fs.mkdirSync(require("path").dirname(f), { recursive: true });
+    fs.mkdirSync(require("path").dirname(f), { recursive: true, mode: 0o700 });
     fs.appendFileSync(f, JSON.stringify({
       ts: new Date().toISOString(), repo: process.env.PI_USAGE_REPO || "", seat: process.env.PI_USAGE_SEAT || "",
       model: process.env.PI_USAGE_MODEL || model, ...sum,
-    }) + "\n");
+    }) + "\n", { mode: 0o600 });
   } catch (_) { /* the ledger never changes the review */ }
 }
 rl.on("close", () => {
@@ -395,7 +411,8 @@ pi_review() {
   # PIPESTATUS[1] after an assignment to PIPESTATUS[0]'s value is an unbound variable under set -u.
   # -p: run once and exit; with no message argument, stdin is the whole prompt.
   # The token ledger (see the stream reader): the checkout under review, read before the cd.
-  local usage_log="${PI_USAGE_LOG-${XDG_STATE_HOME:-$HOME/.local/state}/llm-usage/pi.jsonl}" usage_repo="$PWD"
+  local usage_log usage_repo="$PWD"
+  usage_log="$(pi_usage_log_path)"
   (
     cd "$iso_cwd" || exit 1
     # The chosen node first: pi's launcher resolves `env node` through PATH.
