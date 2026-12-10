@@ -3049,6 +3049,27 @@ printf '%s\n' '{"type":"session","version":3}' "$PIR_USER" \
 pi_read "$PIR/s1"
 [ "$PIR_RC" = 0 ] && [ "$PIR_OUT" = "Looks good." ] && [ -z "$PIR_ERR" ]
 pir_ok "stop + text → the text, exit 0, nothing on stderr" $?
+[ ! -e "$PIR/usage.jsonl" ]
+pir_ok "no PI_USAGE_LOG → no ledger file" $?
+# The token ledger: usage summed over every assistant message, one line of numbers, no text.
+printf '%s\n' "$PIR_USER" \
+  '{"type":"message_end","message":{"role":"assistant","model":"glm-x","stopReason":"toolUse","content":[{"type":"text","text":"SECRET-DIFF"}],"usage":{"input":100,"output":10,"cacheRead":1000,"cacheWrite":5,"reasoning":4,"totalTokens":1115,"cost":{"total":0.25}}}}' \
+  '{"type":"message_end","message":{"role":"assistant","model":"glm-x","stopReason":"stop","content":[{"type":"text","text":"Looks good."}],"usage":{"input":20,"output":7,"cacheRead":2000,"cacheWrite":0,"reasoning":3,"totalTokens":2027,"cost":{"total":0.5}}}}' >"$PIR/s1u"
+PI_USAGE_LOG="$PIR/usage.jsonl" PI_USAGE_REPO=/r PI_USAGE_SEAT=pi_glm pi_read "$PIR/s1u"
+[ "$PIR_RC" = 0 ] && [ "$PIR_OUT" = "Looks good." ] && [ -z "$PIR_ERR" ] && [ "$(wc -l <"$PIR/usage.jsonl" | tr -d ' ')" = 1 ] &&
+  node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
+    process.exit(l.repo==="/r"&&l.seat==="pi_glm"&&l.model==="glm-x"&&l.messages===2&&l.input===120&&l.output===17&&
+      l.cacheRead===3000&&l.cacheWrite===5&&l.reasoning===7&&l.totalTokens===3142&&l.cost===0.75&&typeof l.ts==="string"?0:1)' "$PIR/usage.jsonl" &&
+  ! grep -qF 'SECRET-DIFF' "$PIR/usage.jsonl"
+pir_ok "PI_USAGE_LOG → one line with usage summed over both messages, and no message text" $?
+printf '%s\n' "$PIR_USER" '{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[{"type":"text","text":"half a revi"}],"usage":{"output":32000}}}' >"$PIR/s2u"
+PI_USAGE_LOG="$PIR/usage.jsonl" pi_read "$PIR/s2u"
+[ "$PIR_RC" = 3 ] && [ "$(wc -l <"$PIR/usage.jsonl" | tr -d ' ')" = 2 ]
+pir_ok "a failed review is still recorded in the ledger" $?
+: >"$PIR/blocker"
+PI_USAGE_LOG="$PIR/blocker/sub/usage.jsonl" pi_read "$PIR/s1u"
+[ "$PIR_RC" = 0 ] && [ "$PIR_OUT" = "Looks good." ] && [ -z "$PIR_ERR" ]
+pir_ok "a ledger that cannot be written changes nothing (exit, review, stderr)" $?
 printf '%s\n' "$PIR_USER" '{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[{"type":"text","text":"half a revi"}],"usage":{"output":32000}}}' >"$PIR/s2"
 pi_read "$PIR/s2"
 [ "$PIR_RC" = 3 ] && [ -z "$PIR_OUT" ] && [ "$PIR_ERR" = "pi: no usable review (stopReason=length, output tokens=32000, text chars=11)" ]
